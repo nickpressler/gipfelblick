@@ -1,0 +1,159 @@
+import { ExternalLink, ShieldCheck } from 'lucide-react';
+import { Modal, ModalClose } from './Modal';
+
+interface DataModalProps {
+  open: boolean;
+  onClose(): void;
+  loadedAt: Date | null;
+}
+
+function linkProps(href: string) {
+  return { href, target: '_blank', rel: 'noopener noreferrer' as const };
+}
+
+export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
+  return (
+    <Modal open={open} onClose={onClose} label="Official data and credits" size="md">
+      <ModalClose onClose={onClose} />
+      <div className="modal-scroll">
+        <p className="modal-eyebrow">Data &amp; sources</p>
+        <h2 className="modal-title">Official data, openly shared.</h2>
+        <p className="modal-lede">
+          Every height, photo and old map in Gipfelblick comes live from the{' '}
+          <strong>Bayerische Vermessungsverwaltung</strong> (Bavarian Surveying Administration). No
+          account, key or payment is needed.
+        </p>
+
+        <div className="source-list">
+          <section className="source-row">
+            <span className="source-tag">3D land &amp; heights</span>
+            <div>
+              <h3>DGM1 terrain model · 1 m grid</h3>
+              <p>
+                Official ground heights from LiDAR laser scanning, loaded through the public{' '}
+                <strong>Höhendienst</strong> height service. Used for the 3D land, the range of
+                heights, and every height you tap. Values arrive in meters above sea level rounded
+                to 0.1 m; the app shows whole meters. The app asks for heights through its own small
+                helper at <strong>/api/elevation/list</strong> (or a public helper of the same
+                kind), so it also works on hosts that the official service does not allow.
+              </p>
+              <a {...linkProps('https://geodatenonline.bayern.de/geodatenonline/seiten/dienste/rest_hoehe.html')}>
+                About the height service <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Aerial photo</span>
+            <div>
+              <h3>DOP20 digital orthophoto</h3>
+              <p>
+                Official aerial imagery of Bavaria from the public DOP20 web map service. Draped over
+                the 3D land in <strong>Aerial photo</strong> mode at high resolution: 2048 pixels
+                per view on tablets and desktops, 1536 on phones.
+              </p>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Relief image</span>
+            <div>
+              <h3>Geländerelief (DGM hillshade)</h3>
+              <p>
+                Official high-resolution oblique hillshade derived from the LiDAR terrain model. In{' '}
+                <strong>LiDAR relief</strong> mode we tint it with our height colors so slopes,
+                earthworks and summits read at a glance.
+              </p>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Historical maps</span>
+            <div>
+              <h3>Historische Karten · Positionsblätter &amp; Uraufnahme</h3>
+              <p>
+                Official historical survey maps of Bavaria from the public{' '}
+                <strong>Historische Karten</strong> web map service. Wider views show the
+                Positionsblätter (1817–1841, 1:25,000). Close-up shows the Uraufnahme parcel maps
+                (1808–1864), with old buildings, paths and field boundaries.
+              </p>
+              <a {...linkProps('https://www.ldbv.bayern.de/produkte/dienste/ba_hilfe/funktionen/zeitreise.html')}>
+                About the historical maps <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Overview map</span>
+            <div>
+              <h3>Webkarte Grau Bayern · WMTS</h3>
+              <p>
+                Official grayscale overview map used for picking a spot. Attribution:{' '}
+                <em>Datenquellen: Bayerische Vermessungsverwaltung, GeoBasis-DE / BKG 2021/2023
+                (Daten verändert)</em>.
+              </p>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Place search</span>
+            <div>
+              <h3>Photon &amp; OpenStreetMap</h3>
+              <p>
+                Search beyond the hand-picked guide uses Photon by komoot with data © OpenStreetMap
+                contributors (ODbL). &ldquo;All {`27`} places&rdquo; and featured cards are curated by
+                Gipfelblick.
+              </p>
+            </div>
+          </section>
+        </div>
+
+        <div className="license-card">
+          <div className="license-card__head">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <h3>License &amp; attribution</h3>
+          </div>
+          <p className="license-quote">
+            Geobasisdaten: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de (Daten
+            verändert), Lizenz: CC BY 4.0
+          </p>
+          <p>
+            We change the official data in these ways: pictures and historical maps are compressed as
+            JPEG and draped on 3D terrain, the relief image is tinted with height colors, height
+            colors and contour lines are added, areas outside Bavaria are marked as beige paper, and
+            heights can be stretched for visibility.
+          </p>
+          <div className="license-links">
+            <a {...linkProps('https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html')}>
+              Usage terms <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <a {...linkProps('https://creativecommons.org/licenses/by/4.0/')}>
+              CC BY 4.0 <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <a {...linkProps('https://geodaten.bayern.de/opengeodata/')}>
+              Open Data Bayern <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <a {...linkProps('https://atlas.bayern.de/')}>
+              BayernAtlas <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <a {...linkProps('https://www.openstreetmap.org/copyright')}>
+              OpenStreetMap <ExternalLink size={12} aria-hidden="true" />
+            </a>
+          </div>
+        </div>
+
+        <p className="disclaimer">
+          Gipfelblick is an independent viewer and not an official product of the Bavarian Surveying
+          Administration. Official heights use the German height reference DHHN2016. Terrain loaded:{' '}
+          {loadedAt ? loadedAt.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : 'not yet'}.
+        </p>
+
+        <div className="modal-actions">
+          <button type="button" className="btn-primary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}

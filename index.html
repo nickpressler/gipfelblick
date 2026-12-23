@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Gipfelblick — Bavaria's LiDAR Explorer</title>
+    <meta
+      name="description"
+      content="Explore Bavaria in 3D with official LiDAR terrain, high-resolution aerial photos and historical maps. Pick a place, spin the landscape and tap the ground to read its height."
+    />
+    <meta name="theme-color" content="#0f2a23" />
+    <meta name="color-scheme" content="light" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Gipfelblick" />
+    <meta name="format-detection" content="telephone=no" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0f2a23;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <div style="font-family: sans-serif; color: #f5f0e4; padding: 32px; max-width: 560px; margin: 0 auto">
+        <h1>Gipfelblick</h1>
+        <p>This 3D terrain viewer needs JavaScript. Please turn it on in your browser and reload the page.</p>
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

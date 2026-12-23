@@ -1,0 +1,230 @@
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
+import { CircleAlert } from 'lucide-react';
+import type { ProbeInfo, SurfaceStyle, TerrainPayload } from '../types';
+import { TerrainScene } from '../lib/threeScene';
+
+export interface TerrainCanvasHandle {
+  clearProbe(): void;
+}
+
+interface TerrainCanvasProps {
+  terrain: TerrainPayload | null;
+  style: SurfaceStyle;
+  exaggeration: number;
+  spin: boolean;
+  reserveRightPx: number;
+  resetSignal: number;
+  probeLabelRef: RefObject<HTMLDivElement | null>;
+  ariaLabel: string;
+  onProbe(probe: ProbeInfo | null): void;
+  onOutsidePick(): void;
+  onUserInteract(): void;
+  onAzimuth(angle: number): void;
+  onToggleSpin(): void;
+  onRequestClearProbe(): void;
+  onRequestReset(): void;
+}
+
+export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>(function TerrainCanvas(
+  {
+    terrain,
+    style,
+    exaggeration,
+    spin,
+    reserveRightPx,
+    resetSignal,
+    probeLabelRef,
+    ariaLabel,
+    onProbe,
+    onOutsidePick,
+    onUserInteract,
+    onAzimuth,
+    onToggleSpin,
+    onRequestClearProbe,
+    onRequestReset,
+  },
+  ref,
+) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const mountRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<TerrainScene | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  const callbacksRef = useRef({
+    onProbe,
+    onOutsidePick,
+    onUserInteract,
+    onAzimuth,
+    onToggleSpin,
+    onRequestClearProbe,
+    onRequestReset,
+  });
+  callbacksRef.current = {
+    onProbe,
+    onOutsidePick,
+    onUserInteract,
+    onAzimuth,
+    onToggleSpin,
+    onRequestClearProbe,
+    onRequestReset,
+  };
+
+  const initialRef = useRef({ terrain, style, exaggeration, spin, reserveRightPx, probeLabelRef });
+  initialRef.current = { terrain, style, exaggeration, spin, reserveRightPx, probeLabelRef };
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      clearProbe: () => sceneRef.current?.clearProbe(),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const mount = mountRef.current;
+    if (!mount) return;
+    let scene: TerrainScene | null = null;
+    try {
+      scene = new TerrainScene(mount, {
+        onProbe: (probe) => callbacksRef.current.onProbe(probe),
+        onOutsidePick: () => callbacksRef.current.onOutsidePick(),
+        onUserInteract: () => callbacksRef.current.onUserInteract(),
+        onAzimuth: (angle) => callbacksRef.current.onAzimuth(angle),
+      });
+      sceneRef.current = scene;
+      const initial = initialRef.current;
+      scene.setStyle(initial.style);
+      scene.setExaggeration(initial.exaggeration);
+      scene.setReserveRight(initial.reserveRightPx);
+      scene.setSpin(initial.spin);
+      scene.setProbeLabelElement(initial.probeLabelRef.current);
+      if (initial.terrain) scene.setTerrain(initial.terrain);
+    } catch (err) {
+      console.error('3D view failed to start', err);
+      setFailed(true);
+    }
+    return () => {
+      scene?.dispose();
+      sceneRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (terrain) sceneRef.current?.setTerrain(terrain);
+  }, [terrain]);
+
+  useEffect(() => {
+    sceneRef.current?.setStyle(style);
+  }, [style]);
+
+  useEffect(() => {
+    sceneRef.current?.setExaggeration(exaggeration);
+  }, [exaggeration]);
+
+  useEffect(() => {
+    sceneRef.current?.setSpin(spin);
+  }, [spin]);
+
+  useEffect(() => {
+    sceneRef.current?.setReserveRight(reserveRightPx);
+  }, [reserveRightPx]);
+
+  useEffect(() => {
+    sceneRef.current?.setProbeLabelElement(probeLabelRef.current);
+  }, [probeLabelRef]);
+
+  useEffect(() => {
+    if (resetSignal > 0) sceneRef.current?.resetView(true);
+  }, [resetSignal]);
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    switch (e.key) {
+      case 'ArrowLeft':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.rotateBy(-0.16);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.rotateBy(0.16);
+        break;
+      case 'ArrowUp':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.tiltBy(-0.07);
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.tiltBy(0.07);
+        break;
+      case '+':
+      case '=':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.zoomBy(0.88);
+        break;
+      case '-':
+      case '_':
+        e.preventDefault();
+        callbacksRef.current.onUserInteract();
+        scene.zoomBy(1.14);
+        break;
+      case '0':
+      case 'Home':
+        e.preventDefault();
+        callbacksRef.current.onRequestReset();
+        break;
+      case 'Enter':
+        e.preventDefault();
+        scene.probeCenter();
+        break;
+      case ' ':
+        e.preventDefault();
+        if (!e.repeat) callbacksRef.current.onToggleSpin();
+        break;
+      case 'Escape':
+        callbacksRef.current.onRequestClearProbe();
+        break;
+      default:
+        break;
+    }
+  };
+
+  const handlePointerDown = (_e: ReactPointerEvent<HTMLDivElement>) => {
+    viewportRef.current?.focus({ preventScroll: true });
+  };
+
+  return (
+    <div
+      ref={viewportRef}
+      className="terrain-viewport"
+      tabIndex={0}
+      role="application"
+      aria-label={ariaLabel}
+      onKeyDown={handleKeyDown}
+      onPointerDown={handlePointerDown}
+    >
+      <div ref={mountRef} className="terrain-mount" />
+      {failed && (
+        <div className="terrain-fail" role="alert">
+          <CircleAlert size={26} aria-hidden="true" />
+          <strong>The 3D view could not start</strong>
+          <span>Please try a newer version of Safari, Chrome or Firefox.</span>
+        </div>
+      )}
+    </div>
+  );
+});
