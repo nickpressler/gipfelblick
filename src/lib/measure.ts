@@ -136,3 +136,83 @@ export function climbStats(values: Array<number | null>): ClimbStats | null {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
   return { up, down, min, max, missing };
 }
+
+/** A distance line or area outline, as shown by the measure tool and saved in projects. */
+export interface MeasureGeometry {
+  mode: MeasureMode;
+  points: MeasurePoint[];
+}
+
+/** Bounds used to accept coordinates when reading a shared link. Slightly wider than Bavaria. */
+const LINK_LAT_MIN = 46.7;
+const LINK_LAT_MAX = 51.0;
+const LINK_LON_MIN = 8.15;
+const LINK_LON_MAX = 14.65;
+
+/** Text for a link parameter: d or a, then lat,lon pairs. Example: "d,47.4210000,10.9850000,47.4220000,10.9870000". */
+export function encodeMeasure(geometry: MeasureGeometry): string {
+  const parts: string[] = [geometry.mode === 'area' ? 'a' : 'd'];
+  for (const point of geometry.points.slice(0, MAX_MEASURE_POINTS)) {
+    // 7 decimals keep a point within about 1 cm, so a shared line has the same length and area.
+    parts.push(point.lat.toFixed(7), point.lon.toFixed(7));
+  }
+  return parts.join(',');
+}
+
+/** Read the measure link parameter. Returns null when it is missing or not valid. */
+export function parseMeasureParam(raw: string | null | undefined): MeasureGeometry | null {
+  if (!raw) return null;
+  const parts = raw.split(',');
+  const mode: MeasureMode | null = parts[0] === 'd' ? 'distance' : parts[0] === 'a' ? 'area' : null;
+  if (!mode) return null;
+  const rest = parts.slice(1);
+  if (rest.length < 2 || rest.length % 2 !== 0) return null;
+  const count = rest.length / 2;
+  if (count > MAX_MEASURE_POINTS) return null;
+  const points: MeasurePoint[] = [];
+  for (let i = 0; i < count; i++) {
+    const lat = Number(rest[i * 2]);
+    const lon = Number(rest[i * 2 + 1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < LINK_LAT_MIN || lat > LINK_LAT_MAX || lon < LINK_LON_MIN || lon > LINK_LON_MAX) return null;
+    points.push({ lat, lon });
+  }
+  return { mode, points };
+}
+
+export interface MeasureMapView {
+  lon: number;
+  lat: number;
+  zoom: number;
+  /** Map corners to fit when the measurement is wider than a single spot. */
+  bounds?: [[number, number], [number, number]];
+}
+
+/** Map view that shows all points of a measurement: a close zoom for one spot, bounds for a line or area. */
+export function measureMapView(points: MeasurePoint[]): MeasureMapView | null {
+  if (points.length === 0) return null;
+  let west = Infinity;
+  let south = Infinity;
+  let east = -Infinity;
+  let north = -Infinity;
+  for (const point of points) {
+    if (point.lon < west) west = point.lon;
+    if (point.lon > east) east = point.lon;
+    if (point.lat < south) south = point.lat;
+    if (point.lat > north) north = point.lat;
+  }
+  const lon = (west + east) / 2;
+  const lat = (south + north) / 2;
+  const spanY = (north - south) * 111320;
+  const spanX = (east - west) * 111320 * Math.cos((lat * Math.PI) / 180);
+  if (Math.max(spanX, spanY) < 30) return { lon, lat, zoom: 16.5 };
+  return {
+    lon,
+    lat,
+    zoom: 14,
+    bounds: [
+      [west, south],
+      [east, north],
+    ],
+  };
+}

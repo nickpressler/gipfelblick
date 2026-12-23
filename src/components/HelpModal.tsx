@@ -50,10 +50,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <h3>Read heights and go 3D</h3>
               <p>
                 Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
-                <strong>3D</strong> to lift the land under the pin, then drag to spin it, scroll to
-                zoom and tap the ground to read more heights. Press <strong>Map</strong> to go back.
-                Use <strong>Measure</strong> on the map to click a line or a shape and read its
-                distance, climb, height profile or area.
+                <strong>3D</strong> to lift the land under the pin, then drag to spin it, scroll or
+                pinch to zoom right in close, and double-click a spot to zoom to it. Tap the ground
+                to read more heights. Press <strong>Map</strong> to go back. Use{' '}
+                <strong>Measure</strong> on the map to click a spot, a line or a shape and read its
+                height, distance, climb, height profile or area.
               </p>
             </div>
           </li>
@@ -91,11 +92,21 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Measure</h3>
               <p>
-                Press <strong>Measure</strong> and click the map to add points. In{' '}
-                <strong>Distance</strong> mode you get the length, the climb and descent, and a
-                height profile from official heights. In <strong>Area</strong> mode a closed shape
-                shows its size and edge length. <strong>Undo</strong>, <strong>Clear</strong> or{' '}
-                <strong>Esc</strong> take points away.
+                Press <strong>Measure</strong> and click the map to add points. One point reads the
+                official height of that spot. In <strong>Distance</strong> mode a line gives the
+                length, the climb and descent, and a height profile. In <strong>Area</strong> mode a
+                closed shape shows its size and edge length. <strong>Undo</strong>,{' '}
+                <strong>Clear</strong> or <strong>Esc</strong> take points away.
+              </p>
+            </article>
+            <article className="use-tile">
+              <h3>Save, share and projects</h3>
+              <p>
+                <strong>Projects</strong> keeps the views and measurements you save, like folders in
+                Google Earth. Press <strong>Save</strong> in the measure panel, or save the current
+                view from Projects. Everything stays in this browser. <strong>Link</strong> (or{' '}
+                <strong>Copy link</strong> in Projects) copies a link that reopens the same map with
+                the measurement or saved view shown, ready to send to someone else.
               </p>
             </article>
           </div>

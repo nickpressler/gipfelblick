@@ -118,6 +118,7 @@ export class TerrainScene {
   private exaggeration = 1;
   private heightScale = 1;
   private worldYMax = 0;
+  private fitDistance = 30;
 
   private focusMarker: THREE.Group;
   private probeMarker: THREE.Group;
@@ -135,6 +136,7 @@ export class TerrainScene {
   private cameraFly: CameraFly | null = null;
   private rise: RiseAnimation | null = null;
   private pointerDown: { x: number; y: number; t: number; id: number } | null = null;
+  private lastClick: { x: number; y: number; t: number } | null = null;
   private resizeObserver: ResizeObserver;
   private reducedMotion: boolean;
   private lastAzimuth = 9999;
@@ -176,9 +178,11 @@ export class TerrainScene {
     this.controls.enablePan = false;
     this.controls.rotateSpeed = 0.62;
     this.controls.zoomSpeed = 0.82;
+    // Zoom towards the pointer and allow close-ups, so small earthworks can fill the view.
+    this.controls.zoomToCursor = true;
     this.controls.minPolarAngle = MIN_POLAR;
     this.controls.maxPolarAngle = MAX_POLAR;
-    this.controls.minDistance = 8;
+    this.controls.minDistance = 0.5;
     this.controls.maxDistance = 60;
     this.controls.autoRotateSpeed = 0.5;
     this.controls.target.set(0, 0.6, 0);
@@ -725,7 +729,10 @@ export class TerrainScene {
       target.z + distance * sinPhi * Math.cos(theta),
     );
 
-    this.controls.minDistance = distance * 0.36;
+    // The full model fits at `distance`. Let the camera come in far closer than that, down to a
+    // single slope, while the wheel and pinch stop before the 2048 px texture turns to mush.
+    this.fitDistance = distance;
+    this.controls.minDistance = Math.max(1.8, distance * 0.065);
     this.controls.maxDistance = distance * 1.75;
 
     if (animated && !this.reducedMotion) {
@@ -746,6 +753,109 @@ export class TerrainScene {
       this.controls.update();
     }
     this.dirty = true;
+  }
+
+  /**
+   * Move the camera in on one spot on the ground, keeping the current viewing angle.
+   * Used when a spot is double-clicked. A second double-click moves in again.
+   */
+  private focusAtClient(clientX: number, clientY: number): void {
+    if (!this.payload || !this.topMesh || this.rise) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.ndc.set(x, y), this.camera);
+    const hits = this.raycaster.intersectObject(this.topMesh, false);
+    if (hits.length === 0) return;
+
+    const hit = hits[0].point;
+    const px = clamp(hit.x, -HALF, HALF);
+    const pz = clamp(hit.z, -HALF, HALF);
+    const target = new THREE.Vector3(px, this.surfaceY(px, pz) + 0.02, pz);
+    const offset = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+    const distance = offset.length();
+    if (distance < 0.05) return;
+    const direction = offset.clone().normalize();
+    const nextDistance = clamp(distance * 0.55, this.controls.minDistance, this.controls.maxDistance);
+    const toPos = target.clone().addScaledVector(direction, nextDistance);
+    // Keep the camera above the ground if the slope under it is higher than the view line.
+    toPos.y = Math.max(toPos.y, this.groundFloorAt(toPos.x, toPos.z));
+
+    this.callbacks.onUserInteract();
+    if (this.reducedMotion) {
+      this.cameraFly = null;
+      this.controls.target.copy(target);
+      this.camera.position.copy(toPos);
+      this.camera.lookAt(target);
+      this.controls.update();
+      this.dirty = true;
+      return;
+    }
+    this.cameraFly = {
+      fromPos: this.camera.position.clone(),
+      toPos,
+      fromTarget: this.controls.target.clone(),
+      toTarget: target,
+      start: 0,
+      duration: 520,
+      started: false,
+    };
+    this.dirty = true;
+  }
+
+  /**
+   * Keep the orbit centre on the model and the camera above the ground. Zooming towards the
+   * pointer can move both; this stops the camera from slipping under the land in a close-up.
+   */
+  private keepCameraClear(): boolean {
+    if (!this.payload) return false;
+    const target = this.controls.target;
+    const cam = this.camera.position;
+    let changed = false;
+
+    const tx = clamp(target.x, -HALF * 0.97, HALF * 0.97);
+    const tz = clamp(target.z, -HALF * 0.97, HALF * 0.97);
+    const ty = clamp(target.y, BASE_Y, Math.max(this.worldYMax, 0.2) + 0.5);
+    const dx = tx - target.x;
+    const dy = ty - target.y;
+    const dz = tz - target.z;
+    if (dx !== 0 || dy !== 0 || dz !== 0) {
+      target.set(tx, ty, tz);
+      cam.x += dx;
+      cam.y += dy;
+      cam.z += dz;
+      changed = true;
+    }
+
+    // In a close-up, keep the orbit centre on the ground. Zooming towards the pointer can
+    // otherwise leave it inside a slope, which pushes the camera nose-first into the land.
+    if (cam.distanceTo(target) < this.fitDistance * 0.62) {
+      const ground = this.sampleHeightAtWorld(target.x, target.z).worldY + 0.04;
+      if (target.y < ground) {
+        const lift = ground - target.y;
+        target.y = ground;
+        cam.y += lift;
+        changed = true;
+      }
+    }
+
+    const floor = this.groundFloorAt(cam.x, cam.z);
+    if (cam.y < floor) {
+      cam.y = floor;
+      changed = true;
+    }
+
+    if (changed) this.camera.lookAt(target);
+    return changed;
+  }
+
+  /** Lowest camera height that stays above the land (or the plinth outside the land). */
+  private groundFloorAt(x: number, z: number): number {
+    if (Math.abs(x) <= HALF && Math.abs(z) <= HALF) {
+      return this.sampleHeightAtWorld(x, z).worldY + 0.3;
+    }
+    return BASE_Y + 0.3;
   }
 
   private cancelFly(): void {
@@ -782,6 +892,22 @@ export class TerrainScene {
     this.applyViewOffset();
     if (this.payload) this.fitCamera('preserve', false);
     this.dirty = true;
+  }
+
+  /**
+   * Keep the map pins readable at any zoom: full size from far away, smaller in close-ups so a
+   * pin at the view centre does not fill the screen.
+   */
+  private scaleMarkers(): void {
+    const cam = this.camera.position;
+    if (this.probeMarker.visible) {
+      const d = cam.distanceTo(this.probeMarker.position);
+      this.probeMarker.scale.setScalar(clamp(d * 0.05, 0.12, 1));
+    }
+    if (this.focusMarker.visible) {
+      const d = cam.distanceTo(this.focusMarker.position);
+      this.focusMarker.scale.setScalar(clamp(d * 0.045, 0.15, 1));
+    }
   }
 
   // ——— Probe ———
@@ -905,6 +1031,17 @@ export class TerrainScene {
     const moved = Math.sqrt(dx * dx + dy * dy);
     const elapsed = performance.now() - down.t;
     if (moved > 7 || elapsed > 600) return;
+    const now = performance.now();
+    const last = this.lastClick;
+    const double =
+      last !== null && now - last.t < 360 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
+    if (double) {
+      this.lastClick = null;
+      this.pickAtClient(e.clientX, e.clientY);
+      this.focusAtClient(e.clientX, e.clientY);
+      return;
+    }
+    this.lastClick = { x: e.clientX, y: e.clientY, t: now };
     this.pickAtClient(e.clientX, e.clientY);
   };
 
@@ -956,6 +1093,7 @@ export class TerrainScene {
         flyActive = false;
         this.controls.update(dt);
       }
+      if (this.keepCameraClear()) needs = true;
     }
 
     if (this.rise) {
@@ -978,11 +1116,13 @@ export class TerrainScene {
     if (!flyActive) {
       const changed = this.controls.update(dt);
       if (changed) needs = true;
+      if (this.payload && this.keepCameraClear()) needs = true;
       if (this.spin && this.payload) needs = true;
     }
 
     if (!needs) return;
     this.dirty = false;
+    this.scaleMarkers();
     this.renderer.render(this.scene, this.camera);
     this.updateProbeLabelPosition();
     this.updateCompass();

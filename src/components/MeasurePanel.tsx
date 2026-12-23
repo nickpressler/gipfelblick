@@ -1,4 +1,4 @@
-import { Ruler, Trash2, Undo2, X } from 'lucide-react';
+import { BookmarkPlus, Link2, Ruler, Trash2, Undo2, X } from 'lucide-react';
 import { paletteAtT } from '../lib/palette';
 import {
   MAX_MEASURE_POINTS,
@@ -17,9 +17,13 @@ interface MeasurePanelProps {
   points: MeasurePoint[];
   profile: MeasureProfile | null;
   profileLoading: boolean;
+  /** Name of a saved or shared measurement, shown in the panel title. */
+  name: string | null;
   onMode(mode: MeasureMode): void;
   onUndo(): void;
   onClear(): void;
+  onSave(): void;
+  onCopyLink(): void;
   onClose(): void;
 }
 
@@ -115,9 +119,12 @@ export function MeasurePanel({
   points,
   profile,
   profileLoading,
+  name,
   onMode,
   onUndo,
   onClear,
+  onSave,
+  onCopyLink,
   onClose,
 }: MeasurePanelProps) {
   const count = points.length;
@@ -141,8 +148,14 @@ export function MeasurePanel({
   }
 
   const climbText = (() => {
-    if (mode !== 'distance' || count < 2) return null;
+    if (mode !== 'distance' || count < 1) return null;
     if (profileLoading) return 'Reading heights…';
+    if (count === 1) {
+      // A single point measures a spot: show the official height of the ground there.
+      if (!profile) return 'Reading heights…';
+      if (!stats) return 'No official height here.';
+      return `Ground here: ${Math.round(stats.min).toLocaleString('en-US')} m high`;
+    }
     if (!stats) return profile ? 'No official heights along this line.' : null;
     const up = Math.round(stats.up).toLocaleString('en-US');
     const down = Math.round(stats.down).toLocaleString('en-US');
@@ -154,9 +167,9 @@ export function MeasurePanel({
   return (
     <section className="measure-panel" aria-label="Measure">
       <header className="measure-head">
-        <span className="measure-title">
+        <span className="measure-title" title={name ?? 'Measure'}>
           <Ruler size={14} aria-hidden="true" />
-          <span>Measure</span>
+          <span className="measure-title__text">{name ?? 'Measure'}</span>
         </span>
         <div className="measure-tabs" role="group" aria-label="Measure distance or area">
           <button
@@ -218,6 +231,28 @@ export function MeasurePanel({
           <button type="button" className="measure-act" onClick={onClear} disabled={count === 0} aria-label="Clear all points">
             <Trash2 size={13} aria-hidden="true" />
             <span>Clear</span>
+          </button>
+          <button
+            type="button"
+            className="measure-act measure-act--end"
+            onClick={onCopyLink}
+            disabled={count === 0}
+            aria-label="Copy a link to this measurement"
+            title="Copy a link that reopens the map with this measurement"
+          >
+            <Link2 size={13} aria-hidden="true" />
+            <span>Link</span>
+          </button>
+          <button
+            type="button"
+            className="measure-act measure-act--save"
+            onClick={onSave}
+            disabled={count === 0}
+            aria-label="Save this measurement"
+            title="Save this measurement in a project"
+          >
+            <BookmarkPlus size={13} aria-hidden="true" />
+            <span>Save</span>
           </button>
         </div>
       </footer>

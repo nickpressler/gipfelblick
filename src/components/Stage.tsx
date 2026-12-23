@@ -40,6 +40,7 @@ import { CATEGORY_META, PLACES_BY_ID } from '../data/places';
 import { formatCoord, formatMeters } from '../lib/format';
 import { relativeHeightGradient } from '../lib/palette';
 import type { MeasureMode, MeasurePoint, MeasureProfile } from '../lib/measure';
+import type { MapViewport } from '../lib/projects';
 import type { Summit } from '../lib/summits';
 import { LogoMark } from './Logo';
 import { MapView, type FlyRequest, type InitialMapView } from './MapView';
@@ -81,6 +82,7 @@ interface StageProps {
   measureOpen: boolean;
   measureMode: MeasureMode;
   measurePoints: MeasurePoint[];
+  measureName: string | null;
   measureProfile: MeasureProfile | null;
   measureProfileLoading: boolean;
   onStyle(style: SurfaceStyle): void;
@@ -106,11 +108,14 @@ interface StageProps {
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
+  onViewport(view: MapViewport): void;
   onToggleMeasure(): void;
   onMeasurePoint(lat: number, lon: number): void;
   onMeasureMode(mode: MeasureMode): void;
   onMeasureUndo(): void;
   onMeasureClear(): void;
+  onMeasureSave(): void;
+  onMeasureCopyLink(): void;
   onMeasureClose(): void;
 }
 
@@ -143,6 +148,7 @@ export function Stage({
   measureOpen,
   measureMode,
   measurePoints,
+  measureName,
   measureProfile,
   measureProfileLoading,
   onStyle,
@@ -168,11 +174,14 @@ export function Stage({
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
+  onViewport,
   onToggleMeasure,
   onMeasurePoint,
   onMeasureMode,
   onMeasureUndo,
   onMeasureClear,
+  onMeasureSave,
+  onMeasureCopyLink,
   onMeasureClose,
 }: StageProps) {
   const canvasRef = useRef<TerrainCanvasHandle>(null);
@@ -265,7 +274,7 @@ export function Stage({
   const canvasLabel =
     status === 'loading' && !terrain
       ? `3D terrain viewer. Loading ${place.name}.`
-      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Drag or use arrow keys to turn, plus and minus to zoom, Enter reads the height at the center, and 0 resets the view. Tap the ground to read a height.`;
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view. Tap the ground to read a height.`;
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
@@ -313,6 +322,7 @@ export function Stage({
           onOverlayInfo={onOverlayInfo}
           onOverlayLoading={onOverlayLoading}
           onOverlayError={onOverlayError}
+          onViewport={onViewport}
         />
       </div>
 
@@ -617,7 +627,7 @@ export function Stage({
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
-              <span>Drag to spin · Scroll to zoom · Tap the ground to read a height</span>
+              <span>Drag to spin · Scroll to zoom in close · Double-click a spot to zoom to it · Tap to read a height</span>
             </div>
           )}
 
@@ -658,9 +668,12 @@ export function Stage({
           points={measurePoints}
           profile={measureProfile}
           profileLoading={measureProfileLoading}
+          name={measureName}
           onMode={onMeasureMode}
           onUndo={onMeasureUndo}
           onClear={onMeasureClear}
+          onSave={onMeasureSave}
+          onCopyLink={onMeasureCopyLink}
           onClose={onMeasureClose}
         />
       )}

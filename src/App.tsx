@@ -28,11 +28,35 @@ import {
 import { placeFetchKey } from './lib/format';
 import {
   MAX_MEASURE_POINTS,
+  formatArea,
+  formatDistance,
+  measureMapView,
+  parseMeasureParam,
+  pathLengthMeters,
+  polygonAreaSquareMeters,
   sampleAlongPath,
+  type MeasureGeometry,
   type MeasureMode,
   type MeasurePoint,
   type MeasureProfile,
 } from './lib/measure';
+import {
+  addProjectItem,
+  createProject,
+  loadProjects,
+  newId,
+  rememberProject,
+  removeProject,
+  removeProjectItem,
+  renameProject,
+  saveProjects,
+  type MapViewport,
+  type Project,
+  type ProjectItem,
+  type ProjectTarget,
+  type SavedViewState,
+} from './lib/projects';
+import { buildShareUrl, copyText } from './lib/share';
 import { isInBavariaBBox } from './lib/geo';
 import { reverseGeocode } from './lib/placeSearch';
 import { summitToPlace, type Summit } from './lib/summits';
@@ -45,6 +69,8 @@ import { HelpModal } from './components/HelpModal';
 import { DataModal } from './components/DataModal';
 import { InstallModal } from './components/InstallModal';
 import { LibraryModal } from './components/LibraryModal';
+import { ProjectsModal } from './components/ProjectsModal';
+import { SaveMeasurementModal } from './components/SaveMeasurementModal';
 import { SettingsModal } from './components/SettingsModal';
 
 const STYLE_VALUES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
@@ -64,6 +90,23 @@ interface InitialState {
   mode: AppMode;
   view3d: boolean;
   initialView: InitialMapView;
+  /** Measurement from a shared or saved link, shown in the measure tool on load. */
+  measure: MeasureGeometry | null;
+  measureName: string | null;
+}
+
+/** Read the saved 2D map centre and zoom from a link (vc=lat,lon and zoom=…). */
+function parseViewportParam(vc: string | null, zoomRaw: string | null): MapViewport | null {
+  if (!vc || !zoomRaw) return null;
+  const parts = vc.split(',');
+  if (parts.length !== 2) return null;
+  const lat = Number(parts[0]);
+  const lon = Number(parts[1]);
+  const zoom = Number(zoomRaw);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(zoom)) return null;
+  if (lat < 46.7 || lat > 51.0 || lon < 8.15 || lon > 14.65) return null;
+  if (zoom < 5.5 || zoom > 19) return null;
+  return { lat, lon, zoom };
 }
 
 function readEnum<T extends string>(storageKey: string, allowed: readonly T[], fallback: T): T {
@@ -146,7 +189,12 @@ function getInitialState(): InitialState {
   if (!place) place = { ...PLACES_BY_ID[DEFAULT_PLACE_ID], source: 'curated' };
 
   const mode = readParamEnum(params, 'mode', APP_MODES) ?? readEnum('gb_mode', APP_MODES, 'explore');
-  const view3d = params.get('view') === '3d';
+  // A measurement link reopens the 2D map with the measure tool filled in.
+  const measure = parseMeasureParam(params.get('ml'));
+  const nameParam = params.get('mn');
+  const cleanName = nameParam ? nameParam.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+  const measureName = measure && cleanName ? cleanName : null;
+  const view3d = params.get('view') === '3d' && !measure;
   // The base surface and the height colour layer are separate. Links and saved settings from
   // older versions used style=heights for the colour look: read that as LiDAR relief + colours.
   const styleParam = params.get('style');
@@ -177,7 +225,21 @@ function getInitialState(): InitialState {
   // for a first visit.
   let initialView: InitialMapView;
   const relicZoom = mode === 'relic';
-  if (explicitPlace) {
+  const measureView = measure ? measureMapView(measure.points) : null;
+  const viewport = parseViewportParam(params.get('vc'), params.get('zoom'));
+  if (measureView) {
+    // Show the whole measurement, with room for the measure panel at the bottom.
+    initialView = {
+      fitBavaria: false,
+      lon: measureView.lon,
+      lat: measureView.lat,
+      zoom: measureView.zoom,
+      ...(measureView.bounds ? { bounds: measureView.bounds } : {}),
+    };
+  } else if (viewport) {
+    // A saved view link reopens the same part of the map at the same zoom.
+    initialView = { fitBavaria: false, lon: viewport.lon, lat: viewport.lat, zoom: viewport.zoom };
+  } else if (explicitPlace) {
     const zoom = relicZoom ? RELIC_ZOOM : latParam != null ? 14 : place.category === 'mountain' ? 13.2 : 13.5;
     initialView = { fitBavaria: false, lon: place.lon, lat: place.lat, zoom };
   } else if (fromStorage) {
@@ -186,35 +248,17 @@ function getInitialState(): InitialState {
     initialView = { fitBavaria: true, lon: 11.35, lat: 48.85, zoom: 6.9 };
   }
 
-  return { place, style, colors, area, exag, mode, view3d, initialView };
+  return { place, style, colors, area, exag, mode, view3d, initialView, measure, measureName };
 }
 
-function buildUrl(
-  place: Place,
-  style: SurfaceStyle,
-  colors: boolean,
-  area: AreaPreset,
-  exag: ExagPreset,
-  mode: AppMode,
-  view3d: boolean,
-): string {
-  const params = new URLSearchParams();
-  if (PLACES_BY_ID[place.id]) {
-    params.set('p', place.id);
-  } else {
-    params.set('lat', place.lat.toFixed(6));
-    params.set('lon', place.lon.toFixed(6));
-    params.set('n', (place.name || 'Dropped pin').slice(0, 80));
-    params.set('c', place.category);
-    params.set('r', (place.region || 'Bavaria').slice(0, 80));
+/** A friendly default name for a measurement that is about to be saved. */
+function defaultMeasureName(measure: MeasureGeometry, placeName: string): string {
+  if (measure.mode === 'distance') {
+    if (measure.points.length < 2) return `Spot near ${placeName}`;
+    return `${placeName} line · ${formatDistance(pathLengthMeters(measure.points))}`;
   }
-  params.set('style', style);
-  params.set('colors', colors ? '1' : '0');
-  params.set('area', area);
-  params.set('relief', exag);
-  if (mode !== 'explore') params.set('mode', mode);
-  if (view3d) params.set('view', '3d');
-  return `${window.location.pathname}?${params.toString()}`;
+  if (measure.points.length >= 3) return `${placeName} area · ${formatArea(polygonAreaSquareMeters(measure.points))}`;
+  return `Outline near ${placeName} · ${formatDistance(pathLengthMeters(measure.points))}`;
 }
 
 const SURFACE_LABEL: Record<SurfaceStyle, string> = {
@@ -260,11 +304,17 @@ export function App() {
   const [overlayInfo, setOverlayInfo] = useState<OverlayInfo | null>(null);
   const [overlayLoading, setOverlayLoading] = useState(false);
 
-  const [measureOpen, setMeasureOpen] = useState(false);
-  const [measureMode, setMeasureMode] = useState<MeasureMode>('distance');
-  const [measurePoints, setMeasurePoints] = useState<MeasurePoint[]>([]);
+  const [measureOpen, setMeasureOpen] = useState(initial.measure !== null);
+  const [measureMode, setMeasureMode] = useState<MeasureMode>(initial.measure?.mode ?? 'distance');
+  const [measurePoints, setMeasurePoints] = useState<MeasurePoint[]>(initial.measure?.points ?? []);
+  const [measureName, setMeasureName] = useState<string | null>(initial.measureName);
   const [measureProfile, setMeasureProfile] = useState<MeasureProfile | null>(null);
   const [measureProfileLoading, setMeasureProfileLoading] = useState(false);
+
+  const [projects, setProjects] = useState<Project[]>(() => loadProjects());
+  const [saveMeasureOpen, setSaveMeasureOpen] = useState(false);
+  const [mapViewport, setMapViewport] = useState<MapViewport | null>(null);
+  const mapViewportRef = useRef<MapViewport | null>(null);
 
   const [locating, setLocating] = useState(false);
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -274,6 +324,7 @@ export function App() {
   const [installOpen, setInstallOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
 
   const [toast, setToast] = useState<ToastData | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -318,6 +369,11 @@ export function App() {
     flySeq.current += 1;
     setFlyRequest({ lon: next.lon, lat: next.lat, zoom, token: flySeq.current });
   }, []);
+
+  // Keep saved projects in this browser.
+  useEffect(() => {
+    saveProjects(projects);
+  }, [projects]);
 
   // Online / offline status.
   useEffect(() => {
@@ -456,11 +512,21 @@ export function App() {
     setProbe(null);
   }, [currentKey]);
 
-  // Keep the address bar shareable and remember the view settings.
+  // Keep the address bar shareable and remember the view settings. The open measurement and
+  // the 2D map centre and zoom are part of the address, so reloading or copying the address
+  // bar brings the same view back.
   useEffect(() => {
     const shareable = place.source === 'geolocation' ? lastStablePlaceRef.current : place;
+    const measure = measureOpen && measurePoints.length > 0 ? { mode: measureMode, points: measurePoints } : null;
     try {
-      window.history.replaceState(null, '', buildUrl(shareable, style, colors, area, exag, mode, view3d));
+      window.history.replaceState(
+        null,
+        '',
+        buildShareUrl(
+          { place: shareable, style, colors, area, exag, mode, view3d },
+          { measure, measureName, viewport: view3d ? null : mapViewport },
+        ),
+      );
     } catch {
       // History updates can fail in sandboxed frames; the app still works.
     }
@@ -474,19 +540,28 @@ export function App() {
     } catch {
       // Ignore blocked storage.
     }
-  }, [place, style, colors, area, exag, mode, view3d]);
+  }, [place, style, colors, area, exag, mode, view3d, measureOpen, measureMode, measurePoints, measureName, mapViewport]);
 
   // Escape clears a height reading when it has focus outside the 3D view.
   useEffect(() => {
     if (!probe) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !helpOpen && !dataOpen && !installOpen && !libraryOpen && !settingsOpen) {
+      if (
+        e.key === 'Escape' &&
+        !helpOpen &&
+        !dataOpen &&
+        !installOpen &&
+        !libraryOpen &&
+        !settingsOpen &&
+        !projectsOpen &&
+        !saveMeasureOpen
+      ) {
         setProbe(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [probe, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen]);
+  }, [probe, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, projectsOpen, saveMeasureOpen]);
 
   const handleSelectPlace = useCallback(
     (next: Place) => {
@@ -664,8 +739,10 @@ export function App() {
   const closeMeasure = useCallback(() => {
     setMeasureOpen(false);
     setMeasurePoints([]);
+    setMeasureName(null);
     setMeasureProfile(null);
     setMeasureProfileLoading(false);
+    setSaveMeasureOpen(false);
   }, []);
 
   const handleMeasureToggle = useCallback(() => {
@@ -673,6 +750,7 @@ export function App() {
     setMeasureOpen((open) => {
       if (open) {
         setMeasurePoints([]);
+        setMeasureName(null);
         setMeasureProfile(null);
         setMeasureProfileLoading(false);
       }
@@ -689,11 +767,13 @@ export function App() {
   }, []);
 
   const handleMeasureUndo = useCallback(() => {
+    if (measurePoints.length <= 1) setMeasureName(null);
     setMeasurePoints((prev) => prev.slice(0, -1));
-  }, []);
+  }, [measurePoints.length]);
 
   const handleMeasureClear = useCallback(() => {
     setMeasurePoints([]);
+    setMeasureName(null);
     setMeasureProfile(null);
   }, []);
 
@@ -710,9 +790,10 @@ export function App() {
   }, [closeMeasure]);
 
   // Official heights along the measure line: climb, descent and the height profile.
+  // A single point also reads the official height of that spot.
   const measureSeq = useRef(0);
   useEffect(() => {
-    if (!measureOpen || measureMode !== 'distance' || measurePoints.length < 2) {
+    if (!measureOpen || measureMode !== 'distance' || measurePoints.length < 1) {
       measureSeq.current += 1;
       setMeasureProfile(null);
       setMeasureProfileLoading(false);
@@ -720,9 +801,9 @@ export function App() {
     }
     const seq = ++measureSeq.current;
     const controller = new AbortController();
+    setMeasureProfileLoading(true);
     const timer = window.setTimeout(() => {
       const samples = sampleAlongPath(measurePoints, PROFILE_SAMPLES);
-      setMeasureProfileLoading(true);
       fetchHeightsAt(samples, controller.signal)
         .then((values) => {
           if (controller.signal.aborted || seq !== measureSeq.current) return;
@@ -732,7 +813,8 @@ export function App() {
         .catch((err: unknown) => {
           if (controller.signal.aborted || seq !== measureSeq.current) return;
           if (err instanceof DOMException && err.name === 'AbortError') return;
-          setMeasureProfile(null);
+          // An empty height list reads as "no official height here" in the panel.
+          setMeasureProfile({ values: [] });
           setMeasureProfileLoading(false);
         });
     }, 260);
@@ -747,12 +829,206 @@ export function App() {
     if (!measureOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (helpOpen || dataOpen || installOpen || libraryOpen || settingsOpen) return;
+      if (helpOpen || dataOpen || installOpen || libraryOpen || settingsOpen || projectsOpen || saveMeasureOpen) return;
       closeMeasure();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [measureOpen, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, closeMeasure]);
+  }, [measureOpen, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, projectsOpen, saveMeasureOpen, closeMeasure]);
+
+  const handleViewport = useCallback((view: MapViewport) => {
+    const prev = mapViewportRef.current;
+    mapViewportRef.current = view;
+    if (
+      prev &&
+      Math.abs(prev.lat - view.lat) < 1e-6 &&
+      Math.abs(prev.lon - view.lon) < 1e-6 &&
+      Math.abs(prev.zoom - view.zoom) < 1e-3
+    ) {
+      return;
+    }
+    setMapViewport(view);
+  }, []);
+
+  // ——— Projects, saved measurements and share links ———
+
+  const buildViewSnapshot = useCallback((): SavedViewState => {
+    const viewport = mapViewportRef.current;
+    return {
+      place,
+      style,
+      colors,
+      area,
+      exag,
+      mode,
+      view3d,
+      ...(!view3d && viewport ? { viewport } : {}),
+    };
+  }, [place, style, colors, area, exag, mode, view3d]);
+
+  const storeItem = useCallback(
+    (item: ProjectItem, target: ProjectTarget): Project => {
+      const result = addProjectItem(projects, target, item);
+      setProjects(result.projects);
+      rememberProject(result.project.id);
+      return result.project;
+    },
+    [projects],
+  );
+
+  const handleSaveView = useCallback(
+    (name: string, target: ProjectTarget) => {
+      const item: ProjectItem = { id: newId('itm'), name, createdAt: Date.now(), view: buildViewSnapshot() };
+      const project = storeItem(item, target);
+      showToast(`Saved “${item.name}” to “${project.name}”. Open it again from Projects, or copy its link there.`, 'success');
+    },
+    [buildViewSnapshot, storeItem, showToast],
+  );
+
+  const openSaveMeasure = useCallback(() => {
+    setSaveMeasureOpen(true);
+  }, []);
+
+  const handleSaveMeasure = useCallback(
+    (name: string, target: ProjectTarget) => {
+      const measure: MeasureGeometry = { mode: measureMode, points: measurePoints };
+      const item: ProjectItem = {
+        id: newId('itm'),
+        name,
+        createdAt: Date.now(),
+        view: buildViewSnapshot(),
+        measure,
+      };
+      const project = storeItem(item, target);
+      setMeasureName(item.name);
+      setSaveMeasureOpen(false);
+      showToast(`Saved “${item.name}” to “${project.name}”. Copy its link from Projects, or with the Link button.`, 'success');
+    },
+    [measureMode, measurePoints, buildViewSnapshot, storeItem, showToast],
+  );
+
+  const handleCopyMeasureLink = useCallback(async () => {
+    if (measurePoints.length === 0) return;
+    const url =
+      window.location.origin +
+      buildShareUrl(
+        { place, style, colors, area, exag, mode, view3d },
+        { measure: { mode: measureMode, points: measurePoints }, measureName },
+      );
+    const ok = await copyText(url);
+    showToast(
+      ok
+        ? 'Link copied. It reopens the map with this measurement shown.'
+        : 'The link could not be copied. Copy it from the address bar instead.',
+      ok ? 'success' : 'error',
+    );
+  }, [place, style, colors, area, exag, mode, view3d, measureMode, measurePoints, measureName, showToast]);
+
+  const handleCopyItemLink = useCallback(
+    async (item: ProjectItem): Promise<boolean> => {
+      const { view } = item;
+      const url =
+        window.location.origin +
+        buildShareUrl(
+          {
+            place: view.place,
+            style: view.style,
+            colors: view.colors,
+            area: view.area,
+            exag: view.exag,
+            mode: view.mode,
+            view3d: view.view3d,
+          },
+          {
+            measure: item.measure ?? null,
+            measureName: item.name,
+            viewport: item.measure ? null : (view.viewport ?? null),
+          },
+        );
+      const ok = await copyText(url);
+      showToast(
+        ok
+          ? `Link copied for “${item.name}”. It reopens the same view.`
+          : 'The link could not be copied. Open the item, then copy the address bar.',
+        ok ? 'success' : 'error',
+      );
+      return ok;
+    },
+    [showToast],
+  );
+
+  const handleOpenItem = useCallback(
+    (item: ProjectItem) => {
+      closeMeasure();
+      setProjectsOpen(false);
+      setProbe(null);
+      const { view } = item;
+      setPlace(view.place);
+      setStyle(view.style);
+      setColors(view.colors);
+      setArea(view.area);
+      setExag(view.exag);
+      setMode(view.mode);
+      setErrorMessage(null);
+      setStatus('ready');
+      flySeq.current += 1;
+      const token = flySeq.current;
+
+      if (item.measure && item.measure.points.length > 0) {
+        // Reopen the measurement on the 2D map and fit it into view.
+        setView3d(false);
+        setMeasureMode(item.measure.mode);
+        setMeasurePoints(item.measure.points);
+        setMeasureName(item.name);
+        setMeasureOpen(true);
+        const mapView = measureMapView(item.measure.points);
+        if (mapView) setFlyRequest({ ...mapView, token });
+      } else if (view.view3d) {
+        setView3d(true);
+      } else {
+        setView3d(false);
+        if (view.viewport) {
+          setFlyRequest({ lon: view.viewport.lon, lat: view.viewport.lat, zoom: view.viewport.zoom, token });
+        } else {
+          setFlyRequest({
+            lon: view.place.lon,
+            lat: view.place.lat,
+            zoom: view.mode === 'relic' ? RELIC_ZOOM : 13.4,
+            token,
+          });
+        }
+      }
+      showToast(`Opened “${item.name}”.`, 'info');
+    },
+    [closeMeasure, showToast],
+  );
+
+  const handleCreateProject = useCallback(
+    (name: string) => {
+      const result = createProject(projects, name);
+      setProjects(result.projects);
+      rememberProject(result.project.id);
+      showToast(`Project “${result.project.name}” created.`, 'success');
+    },
+    [projects, showToast],
+  );
+
+  const handleRenameProject = useCallback((projectId: string, name: string) => {
+    setProjects((prev) => renameProject(prev, projectId, name));
+  }, []);
+
+  const handleDeleteProject = useCallback((projectId: string) => {
+    setProjects((prev) => removeProject(prev, projectId));
+  }, []);
+
+  const handleDeleteItem = useCallback((projectId: string, itemId: string) => {
+    setProjects((prev) => removeProjectItem(prev, projectId, itemId));
+  }, []);
+
+  const openProjects = useCallback(() => {
+    setProjectsOpen(true);
+    setSaveMeasureOpen(false);
+  }, []);
 
   const handleOverlayInfo = useCallback((info: OverlayInfo | null) => {
     setOverlayInfo(info);
@@ -847,6 +1123,8 @@ export function App() {
         onNearMe={handleNearMe}
         onSurprise={handleSurprise}
         onMapPick={handleMapPick}
+        savedCount={projects.reduce((sum, project) => sum + project.items.length, 0)}
+        onOpenProjects={openProjects}
       />
 
       <Stage
@@ -878,6 +1156,7 @@ export function App() {
         measureOpen={measureOpen}
         measureMode={measureMode}
         measurePoints={measurePoints}
+        measureName={measureName}
         measureProfile={measureProfile}
         measureProfileLoading={measureProfileLoading}
         onStyle={handleStyleChange}
@@ -903,11 +1182,14 @@ export function App() {
         onOverlayInfo={handleOverlayInfo}
         onOverlayLoading={handleOverlayLoading}
         onOverlayError={handleOverlayError}
+        onViewport={handleViewport}
         onToggleMeasure={handleMeasureToggle}
         onMeasurePoint={handleMeasurePoint}
         onMeasureMode={handleMeasureMode}
         onMeasureUndo={handleMeasureUndo}
         onMeasureClear={handleMeasureClear}
+        onMeasureSave={openSaveMeasure}
+        onMeasureCopyLink={() => void handleCopyMeasureLink()}
         onMeasureClose={closeMeasure}
       />
 
@@ -945,6 +1227,26 @@ export function App() {
         onExag={handleExagChange}
         onSpin={setSpin}
         onReset={handleResetView}
+      />
+      <ProjectsModal
+        open={projectsOpen}
+        onClose={() => setProjectsOpen(false)}
+        projects={projects}
+        place={place}
+        onSaveView={handleSaveView}
+        onOpenItem={handleOpenItem}
+        onCopyItemLink={handleCopyItemLink}
+        onCreateProject={handleCreateProject}
+        onRenameProject={handleRenameProject}
+        onDeleteProject={handleDeleteProject}
+        onDeleteItem={handleDeleteItem}
+      />
+      <SaveMeasurementModal
+        open={saveMeasureOpen}
+        defaultName={measureName ?? defaultMeasureName({ mode: measureMode, points: measurePoints }, place.name)}
+        projects={projects}
+        onClose={() => setSaveMeasureOpen(false)}
+        onSave={handleSaveMeasure}
       />
 
       {toast && (

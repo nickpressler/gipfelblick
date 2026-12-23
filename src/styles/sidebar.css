@@ -1039,3 +1039,75 @@
     padding-right: 12px;
   }
 }
+
+/* ——— Projects button ——— */
+
+.projects-btn {
+  flex: none;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.62);
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.projects-btn:hover {
+  background: var(--white);
+  border-color: var(--line-strong);
+}
+
+.projects-btn__icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--lime);
+}
+
+.projects-btn__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.15;
+}
+
+.projects-btn__text strong {
+  font-size: 13px;
+  font-weight: 680;
+}
+
+.projects-btn__text small {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.projects-btn > svg {
+  color: #6c7f75;
+  flex: none;
+}
+
+.projects-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.sidebar--mobile .projects-btn {
+  margin-top: 8px;
+  min-height: 42px;
+}

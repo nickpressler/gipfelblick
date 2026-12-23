@@ -940,9 +940,9 @@
 
 .measure-foot {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
 }
 
 .measure-hint {
@@ -953,8 +953,31 @@
 
 .measure-actions {
   display: flex;
+  align-items: center;
   gap: 5px;
-  flex: none;
+}
+
+.measure-act--end {
+  margin-left: auto;
+}
+
+.measure-act--save {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--cream);
+}
+
+.measure-act--save:hover:not(:disabled) {
+  background: #1c4538;
+  border-color: #1c4538;
+  color: var(--cream);
+}
+
+.measure-title__text {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .measure-act {
@@ -1059,7 +1082,11 @@
 }
 
 .stage--mobile .measure-hint {
-  max-width: 150px;
+  max-width: none;
+}
+
+.stage--mobile .measure-title__text {
+  max-width: 130px;
 }
 
 .stage--map .glass-icon-btn.is-on {

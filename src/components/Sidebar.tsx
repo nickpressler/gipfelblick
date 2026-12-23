@@ -3,7 +3,9 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronRight,
   Dices,
+  FolderHeart,
   List,
   LocateFixed,
   LoaderCircle,
@@ -35,6 +37,8 @@ interface SidebarProps {
   onNearMe(): void;
   onSurprise(): void;
   onMapPick(lat: number, lon: number): void;
+  savedCount: number;
+  onOpenProjects(): void;
 }
 
 type MobileTab = 'places' | 'map';
@@ -74,6 +78,33 @@ function quickActions(locating: boolean, onNearMe: () => void, onSurprise: () =>
   );
 }
 
+function projectsButton(savedCount: number, onOpenProjects: () => void) {
+  return (
+    <button
+      type="button"
+      className="projects-btn"
+      onClick={onOpenProjects}
+      aria-label="Open projects: saved places and measurements"
+      title="Saved places and measurements"
+    >
+      <span className="projects-btn__icon" aria-hidden="true">
+        <FolderHeart size={17} />
+      </span>
+      <span className="projects-btn__text">
+        <strong>Projects</strong>
+        <small>
+          {savedCount === 0
+            ? 'Save places and measurements'
+            : savedCount === 1
+              ? '1 saved item'
+              : `${savedCount} saved items`}
+        </small>
+      </span>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>
+  );
+}
+
 function mobileListFor(filter: MobileFilter): Place[] {
   if (filter === 'start') return FEATURED_PLACES;
   if (filter === 'all') return PLACES;
@@ -90,6 +121,8 @@ export function Sidebar({
   onNearMe,
   onSurprise,
   onMapPick,
+  savedCount,
+  onOpenProjects,
 }: SidebarProps) {
   const [mobileTab, setMobileTab] = useState<MobileTab>('places');
   const [mobileFilter, setMobileFilter] = useState<MobileFilter>('start');
@@ -104,6 +137,7 @@ export function Sidebar({
         <div className="mobile-top">
           <SearchBox onSelect={onSelectPlace} />
           {quickActions(locating, onNearMe, onSurprise)}
+          {projectsButton(savedCount, onOpenProjects)}
           {tipOpen && mobileTab === 'places' && (
             <div className="mobile-tip">
               <MousePointerClick size={16} aria-hidden="true" />
@@ -232,6 +266,7 @@ export function Sidebar({
 
       <SearchBox onSelect={onSelectPlace} />
       {quickActions(locating, onNearMe, onSurprise)}
+      {projectsButton(savedCount, onOpenProjects)}
 
       <section className="start-section">
         <div className="section-heading">

@@ -5,14 +5,18 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 **Live app:** https://gipfelblick.pages.dev
 
 - **2D map first**: pan and zoom freely over all of Bavaria, with official WMS map tiles
-- **3D toggle** when you want to tilt, spin and lift the land
+- **3D toggle** when you want to tilt, spin and lift the land, with close zoom towards the
+  pointer and double-click to zoom to a spot
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps
 - **Height colours**: one colour ramp with contour lines and height labels, the same in every
   mode, as a layer you can turn on or off over any surface on the 2D map, and on the 3D land
   (there the LiDAR hillshade adds depth; turn the colours off to pick another 3D surface)
 - **Modes**: Explore, Relic hunting (LiDAR relief with height colours, close zoom) and Hiking
   (summit markers from OpenStreetMap)
-- **Measure tool**: distance with climb, descent and height profile, or area and edge length
+- **Measure tool**: a spot height, distance with climb, descent and height profile, or area and
+  edge length
+- **Projects and sharing**: save views and measurements in named projects (stored in the
+  browser), reopen them, and copy a link that reopens the map with the measurement or view shown
 - Heights from the official 1 m terrain model (DGM1)
 - Place search from OpenStreetMap (Photon)
 - Installable as an app (PWA). No account and no API key.
@@ -43,7 +47,11 @@ The static site goes to `dist/`.
   rounds, about 1.5 s), and only the texture that is shown is built: the height colours get the
   official relief image, and a base surface is built only when the colours are off. Other surfaces
   are fetched on demand when you switch to them.
-- Measure profiles sample 32 points along the line in a single helper request.
+- Measure profiles sample 32 points along the line in a single helper request. A single measured
+  spot uses one point.
+- Projects, saved measurements and the link format are plain browser state and URL parameters
+  (`ml=d,lat,lon,…` for a measurement, `mn` for its name, `vc` and `zoom` for a saved map view);
+  no account or server is involved.
 
 ## Put it online (Cloudflare)
 

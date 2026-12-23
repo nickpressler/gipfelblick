@@ -7,6 +7,7 @@ import type { AppMode, OverlayInfo, Place, SurfaceStyle } from '../types';
 import { WMS_DOP20, WMS_HISTORIC, WMS_RELIEF, fetchHeightGridForBounds } from '../lib/api';
 import { buildHeightOverlay } from '../lib/heightOverlay';
 import type { MeasureMode, MeasurePoint } from '../lib/measure';
+import type { MapViewport } from '../lib/projects';
 import { loadSummits, summitsInBounds, type Summit } from '../lib/summits';
 
 export interface FlyRequest {
@@ -14,6 +15,8 @@ export interface FlyRequest {
   lon?: number;
   lat?: number;
   zoom?: number;
+  /** Map corners to fit, used to show a whole measurement. */
+  bounds?: [[number, number], [number, number]];
   token: number;
 }
 
@@ -22,6 +25,8 @@ export interface InitialMapView {
   lon: number;
   lat: number;
   zoom: number;
+  /** Map corners to fit when a measurement link opens. */
+  bounds?: [[number, number], [number, number]];
 }
 
 interface MapViewProps {
@@ -43,6 +48,8 @@ interface MapViewProps {
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
+  /** Reports the current 2D map centre and zoom after each move. */
+  onViewport(view: MapViewport): void;
 }
 
 type LngLatBox = [[number, number], [number, number], [number, number], [number, number]];
@@ -84,6 +91,12 @@ const EMPTY_GEOJSON = { type: 'FeatureCollection', features: [] };
 // MapLibre's worker is a separate file. Point it at the URL the bundler emits, so GeoJSON
 // sources (the measure line, area and points) also work in the built app.
 setWorkerUrl(maplibreWorkerUrl);
+
+/** Free space to keep around a fitted measurement: the measure panel sits at the bottom. */
+function fitPadding(): { top: number; bottom: number; left: number; right: number } {
+  const narrow = typeof window !== 'undefined' && window.innerWidth <= 900;
+  return narrow ? { top: 118, bottom: 200, left: 22, right: 22 } : { top: 96, bottom: 140, left: 56, right: 56 };
+}
 
 function wmsTileUrl(base: string, layer: string): string {
   return (
@@ -166,6 +179,7 @@ export function MapView({
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
+  onViewport,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -194,6 +208,7 @@ export function MapView({
     onOverlayInfo,
     onOverlayLoading,
     onOverlayError,
+    onViewport,
   });
   propsRef.current = {
     active,
@@ -208,6 +223,7 @@ export function MapView({
     onOverlayInfo,
     onOverlayLoading,
     onOverlayError,
+    onViewport,
   };
 
   const measurePointsRef = useRef<MeasurePoint[]>(measurePoints);
@@ -467,6 +483,12 @@ export function MapView({
       });
     };
 
+    const reportViewport = () => {
+      if (!styleReadyRef.current) return;
+      const center = map.getCenter();
+      propsRef.current.onViewport({ lat: center.lat, lon: center.lng, zoom: map.getZoom() });
+    };
+
     const scheduleRefresh = (delay = 160) => {
       if (overlayTimerRef.current) window.clearTimeout(overlayTimerRef.current);
       overlayTimerRef.current = window.setTimeout(() => {
@@ -483,9 +505,12 @@ export function MapView({
 
     map.on('load', () => {
       styleReadyRef.current = true;
-      if (initial.fitBavaria) {
+      if (initial.bounds) {
+        map.fitBounds(initial.bounds, { padding: fitPadding(), maxZoom: 17, duration: 0 });
+      } else if (initial.fitBavaria) {
         map.fitBounds(BAVARIA_BOUNDS, { padding: 28, duration: 0 });
       }
+      reportViewport();
       // Measure geometry sits above the height colours.
       map.addSource('measure-area', { type: 'geojson', data: EMPTY_GEOJSON as never });
       map.addSource('measure-line', { type: 'geojson', data: EMPTY_GEOJSON as never });
@@ -533,7 +558,10 @@ export function MapView({
       }
       current.onPick(event.lngLat.lat, event.lngLat.lng);
     });
-    map.on('moveend', () => scheduleRefresh());
+    map.on('moveend', () => {
+      reportViewport();
+      scheduleRefresh();
+    });
     map.on('zoom', () => syncHist());
 
     // Pin marker follows the selected place.
@@ -617,7 +645,9 @@ export function MapView({
     const map = mapRef.current;
     if (!map || !flyRequest) return;
     map.stop();
-    if (flyRequest.lon != null && flyRequest.lat != null) {
+    if (flyRequest.bounds) {
+      map.fitBounds(flyRequest.bounds, { padding: fitPadding(), maxZoom: 17, duration: 900, essential: true });
+    } else if (flyRequest.lon != null && flyRequest.lat != null) {
       map.flyTo({
         center: [flyRequest.lon, flyRequest.lat],
         zoom: flyRequest.zoom ?? Math.max(map.getZoom(), 13),
