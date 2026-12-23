@@ -1,0 +1,39 @@
+name: Import source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-source.yml
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Unpack verified archive
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://e0d169e7.gipfelblick.pages.dev/archive.b64" -o /tmp/archive.b64
+          echo "14ba105055f5f26a2cc2542b7e22b8632b0c85c764072b002151027f91bd0b1c  /tmp/archive.b64" | sha256sum -c -
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          base64 -d /tmp/archive.b64 | tar -xzf - -C /tmp/src
+      - name: Replace files and push
+        run: |
+          set -euo pipefail
+          shopt -s dotglob
+          for entry in *; do
+            if [ "$entry" != ".git" ]; then rm -rf -- "$entry"; fi
+          done
+          cp -a /tmp/src/. .
+          rm -rf .github
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git add -A
+          git commit -m "Import source from verified archive"
+          git push origin HEAD:main
