@@ -12,17 +12,19 @@ import type { AppMode, AreaPreset, ExagPreset, SurfaceStyle } from '../types';
 import {
   AREA_LABEL,
   AREA_SHORT,
+  COLORS_META,
   EXAGGERATION,
   EXAG_SHORT,
   STYLE_META,
 } from '../types';
 
-const STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic', 'heights'];
+const STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
 const AREAS: AreaPreset[] = ['wide', 'balanced', 'close'];
 const EXAGS: ExagPreset[] = ['natural', 'clear', 'bold'];
 
 interface ViewSettingsProps {
   style: SurfaceStyle;
+  colors: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
@@ -30,6 +32,7 @@ interface ViewSettingsProps {
   is3d?: boolean;
   mode?: AppMode;
   onStyle(style: SurfaceStyle): void;
+  onColors(colors: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -39,18 +42,19 @@ interface ViewSettingsProps {
 export function StyleGlyph({ style, size = 18 }: { style: SurfaceStyle; size?: number }) {
   if (style === 'aerial') return <ImageIcon size={size} aria-hidden="true" />;
   if (style === 'lidar') return <ScanLine size={size} aria-hidden="true" />;
-  if (style === 'historic') return <ScrollText size={size} aria-hidden="true" />;
-  return <Palette size={size} aria-hidden="true" />;
+  return <ScrollText size={size} aria-hidden="true" />;
 }
 
 export function ViewSettings({
   style,
+  colors,
   area,
   exag,
   spin,
   is3d = true,
   mode = 'explore',
   onStyle,
+  onColors,
   onArea,
   onExag,
   onSpin,
@@ -86,10 +90,37 @@ export function ViewSettings({
         </div>
       </section>
 
+      <section className="vs-section" aria-label="Height colours">
+        <h3 className="vs-label">Height colours</h3>
+        <button
+          type="button"
+          className={`color-toggle ${colors ? 'is-on' : ''}`}
+          role="switch"
+          aria-checked={colors}
+          title={`${COLORS_META.label} — ${COLORS_META.blurb}`}
+          onClick={() => onColors(!colors)}
+        >
+          <span className="color-toggle__icon">
+            <Palette size={18} aria-hidden="true" />
+          </span>
+          <span className="color-toggle__text">
+            <strong>Height colours</strong>
+            <small>{colors ? 'On — colour scale with contour lines' : 'Off — show the surface as it is'}</small>
+          </span>
+          <span className="color-toggle__switch" aria-hidden="true">
+            <span />
+          </span>
+        </button>
+        <p className="vs-note">
+          The same colours in every mode. Works over any surface; LiDAR relief shows the finest detail
+          underneath.
+        </p>
+      </section>
+
       {!is3d && (
         <p className="vs-note vs-note--map">
           {mode === 'relic'
-            ? 'Relic hunting: zoom close on the map to see old roads, walls and buildings in height colours, LiDAR relief and historical maps.'
+            ? 'Relic hunting: LiDAR relief with height colours. Zoom close to spot old roads, walls and buildings, or switch the colours off to see the bare relief.'
             : 'The 2D map follows your pan and zoom. Area size, height strength and spin apply when 3D is on.'}
         </p>
       )}

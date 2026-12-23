@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { ProbeInfo, SurfaceStyle, TerrainPayload } from '../types';
+import type { ProbeInfo, TerrainPayload, TerrainSurface } from '../types';
 import { utm32ToLonLat } from './geo';
 
 const WORLD = 10;
@@ -112,8 +112,8 @@ export class TerrainScene {
   private plinthMaterial: THREE.MeshStandardMaterial;
   private shadowMaterial: THREE.ShadowMaterial;
 
-  private textures: Partial<Record<SurfaceStyle, THREE.CanvasTexture>> = {};
-  private style: SurfaceStyle = 'aerial';
+  private textures: Partial<Record<TerrainSurface, THREE.CanvasTexture>> = {};
+  private style: TerrainSurface = 'aerial';
   private payload: TerrainPayload | null = null;
   private exaggeration = 1;
   private heightScale = 1;
@@ -156,6 +156,10 @@ export class TerrainScene {
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // The land and the light never move on their own, so draw the shadow map only when the
+    // model changes instead of on every frame.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     const canvas = this.renderer.domElement;
     canvas.className = 'webgl-canvas';
@@ -264,7 +268,7 @@ export class TerrainScene {
     this.clearMeshes();
     this.disposeTextures();
 
-    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as SurfaceStyle[]) {
+    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
       const canvas = payload.textures[style];
       if (canvas) this.textures[style] = this.createTexture(canvas);
     }
@@ -274,6 +278,7 @@ export class TerrainScene {
     this.applyMaterial();
     this.updateFocusMarker();
     this.focusMarker.visible = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.modelGroup.scale.y = 0.42;
     this.rise = {
@@ -287,7 +292,7 @@ export class TerrainScene {
     this.dirty = true;
   }
 
-  setStyle(style: SurfaceStyle): void {
+  setStyle(style: TerrainSurface): void {
     if (this.style === style) return;
     this.style = style;
     this.applyMaterial();
@@ -298,7 +303,7 @@ export class TerrainScene {
     const payload = this.payload;
     if (!payload) return;
     let changed = false;
-    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as SurfaceStyle[]) {
+    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
       const canvas = payload.textures[style];
       if (!canvas) continue;
       const existing = this.textures[style];
@@ -322,6 +327,7 @@ export class TerrainScene {
     this.applyMaterial();
     this.updateFocusMarker();
     this.focusMarker.visible = false;
+    this.renderer.shadowMap.needsUpdate = true;
 
     this.modelGroup.scale.y = 0.7;
     this.rise = {
@@ -438,7 +444,7 @@ export class TerrainScene {
   }
 
   private disposeTextures(): void {
-    for (const key of Object.keys(this.textures) as SurfaceStyle[]) {
+    for (const key of Object.keys(this.textures) as TerrainSurface[]) {
       this.textures[key]?.dispose();
       delete this.textures[key];
     }
@@ -579,17 +585,23 @@ export class TerrainScene {
   private applyMaterial(): void {
     if (!this.topMesh) return;
     const requested = this.style;
-    const style: SurfaceStyle = this.textures[requested] ? requested : 'heights';
+    const style: TerrainSurface = this.textures[requested]
+      ? requested
+      : this.textures.heights
+        ? 'heights'
+        : requested;
 
     if (style === 'aerial' || style === 'historic') {
-      const tex = this.textures[style]!;
+      const tex = this.textures[style];
+      if (!tex) return;
       if (this.materialAerial.map !== tex) {
         this.materialAerial.map = tex;
         this.materialAerial.needsUpdate = true;
       }
       this.topMesh.material = this.materialAerial;
     } else {
-      const tex = this.textures[style] ?? this.textures.heights!;
+      const tex = this.textures[style] ?? this.textures.heights;
+      if (!tex) return;
       if (this.materialShaded.map !== tex) {
         this.materialShaded.map = tex;
         this.materialShaded.needsUpdate = true;
@@ -765,7 +777,7 @@ export class TerrainScene {
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
     this.renderer.setSize(w, h, false);
     this.applyViewOffset();
     if (this.payload) this.fitCamera('preserve', false);
@@ -950,6 +962,7 @@ export class TerrainScene {
       const t = clamp((time - this.rise.start) / this.rise.duration, 0, 1);
       const e = easeOutCubic(t);
       this.modelGroup.scale.y = this.rise.fromScale + (1 - this.rise.fromScale) * e;
+      this.renderer.shadowMap.needsUpdate = true;
       needs = true;
       if (t >= 1) {
         this.modelGroup.scale.y = 1;

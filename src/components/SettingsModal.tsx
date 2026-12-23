@@ -6,12 +6,14 @@ interface SettingsModalProps {
   open: boolean;
   onClose(): void;
   style: SurfaceStyle;
+  colors: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
   is3d: boolean;
   mode: AppMode;
   onStyle(style: SurfaceStyle): void;
+  onColors(colors: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -22,12 +24,14 @@ export function SettingsModal({
   open,
   onClose,
   style,
+  colors,
   area,
   exag,
   spin,
   is3d,
   mode,
   onStyle,
+  onColors,
   onArea,
   onExag,
   onSpin,
@@ -40,17 +44,19 @@ export function SettingsModal({
         <p className="modal-eyebrow">Make it yours</p>
         <h2 className="modal-title modal-title--small">View settings</h2>
         <p className="modal-lede modal-lede--small">
-          Choose what the land looks like. When 3D is on, you can also set how much of it you see
-          and how strongly its heights stand out.
+          Choose what the land looks like. Turn the height colours on or off over any surface. When 3D is
+          on, you can also set how much of it you see and how strongly its heights stand out.
         </p>
         <ViewSettings
           style={style}
+          colors={colors}
           area={area}
           exag={exag}
           spin={spin}
           is3d={is3d}
           mode={mode}
           onStyle={onStyle}
+          onColors={onColors}
           onArea={onArea}
           onExag={onExag}
           onSpin={onSpin}

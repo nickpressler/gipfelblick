@@ -1,21 +1,17 @@
 import type { HeightGridData } from '../types';
-import { PALETTE_MAX_HEIGHT, PALETTE_MIN_HEIGHT, buildPaletteLut, niceContourInterval, paletteAtT, relicAtT } from './palette';
+import { paletteAtT } from './palette';
 
 // Smaller screens get 1536 px textures to keep memory use safe on phones.
 // Tablets and desktops get 2048 px textures for clearly sharper land.
 const COMPACT_SCREEN = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
 export const TEXTURE_SIZE = COMPACT_SCREEN ? 1536 : 2048;
 export const COMPACT_TEXTURES = COMPACT_SCREEN;
-const PAPER = '#dcd4c4';
-const PAPER_HATCH = 'rgba(19, 37, 31, 0.075)';
-const PAPER_HATCH_FINE = 'rgba(19, 37, 31, 0.045)';
-const CONTOUR_INK: [number, number, number] = [16, 40, 32];
-const LUT_SIZE = 2048;
-const LUT = buildPaletteLut(LUT_SIZE);
-const LUT_SCALE = (LUT_SIZE - 1) / (PALETTE_MAX_HEIGHT - PALETTE_MIN_HEIGHT);
+const PAPER = '#e4ddcf';
+const PAPER_HATCH = 'rgba(19, 37, 31, 0.06)';
+const PAPER_HATCH_FINE = 'rgba(19, 37, 31, 0.035)';
+const CONTOUR_INK: [number, number, number] = [18, 26, 42];
 
-// The "Height colors" surface stretches the same ramp across the heights in view,
-// so lowland towns and high summits both show clear color steps.
+// Height colours stretch the same ramp across the heights in view, in 2D and 3D alike.
 const LOCAL_LUT_SIZE = 2048;
 const LOCAL_LUT = (() => {
   const lut = new Uint8Array(LOCAL_LUT_SIZE * 3);
@@ -66,9 +62,23 @@ function makePaperCanvas(size: number): HTMLCanvasElement {
   return canvas;
 }
 
+// The paper pixels are the same for every place, so build them only once.
+let paperDataCache: Uint8ClampedArray | null = null;
+function getPaperData(): Uint8ClampedArray {
+  if (!paperDataCache) {
+    const paper = makePaperCanvas(TEXTURE_SIZE);
+    paperDataCache = paper
+      .getContext('2d', { willReadFrequently: true })!
+      .getImageData(0, 0, TEXTURE_SIZE, TEXTURE_SIZE).data;
+  }
+  return paperDataCache;
+}
+
 /**
  * Resample the height grid to a full-resolution field.
  * Row 0 is north, column 0 is west — matching the WMS image orientation.
+ * A separable bilinear pass keeps this loop light: one horizontal pass per grid row,
+ * then two reads per pixel in the vertical pass.
  */
 function buildFields(
   heights: HeightGridData,
@@ -77,45 +87,59 @@ function buildFields(
   const n = heights.n;
   const grid = heights.grid;
   const mask = heights.validMask;
-  const heightsField = new Float32Array(size * size);
-  const valid = new Uint8Array(size * size);
   const last = n - 1;
   const inv = 1 / (size - 1);
 
+  const col0 = new Int32Array(size);
+  const colFx = new Float32Array(size);
+  for (let px = 0; px < size; px++) {
+    const u = px * inv * last;
+    const c0 = Math.min(last - 1, Math.floor(u));
+    col0[px] = c0;
+    colFx[px] = u - c0;
+  }
+  const row0s = new Int32Array(size);
+  const rowFy = new Float32Array(size);
   for (let py = 0; py < size; py++) {
     const v = py * inv * last;
     const r0 = Math.min(last - 1, Math.floor(v));
-    const fy = v - r0;
-    const row0 = r0 * n;
-    const row1 = row0 + n;
+    row0s[py] = r0;
+    rowFy[py] = v - r0;
+  }
 
+  // Horizontal interpolation for each grid row.
+  const rowFields = new Float32Array(n * size);
+  const rowMasks = new Float32Array(n * size);
+  for (let r = 0; r < n; r++) {
+    const src = r * n;
+    const dst = r * size;
     for (let px = 0; px < size; px++) {
-      const u = px * inv * last;
-      const c0 = Math.min(last - 1, Math.floor(u));
-      const fx = u - c0;
-      const g00 = grid[row0 + c0];
-      const g01 = grid[row0 + c0 + 1];
-      const g10 = grid[row1 + c0];
-      const g11 = grid[row1 + c0 + 1];
-      const top = g00 + (g01 - g00) * fx;
-      const bottom = g10 + (g11 - g10) * fx;
-      heightsField[py * size + px] = top + (bottom - top) * fy;
-
-      const m00 = mask[row0 + c0];
-      const m01 = mask[row0 + c0 + 1];
-      const m10 = mask[row1 + c0];
-      const m11 = mask[row1 + c0 + 1];
-      const mtop = m00 + (m01 - m00) * fx;
-      const mbottom = m10 + (m11 - m10) * fx;
-      valid[py * size + px] = mtop + (mbottom - mtop) * fy >= 0.5 ? 1 : 0;
+      const c0 = col0[px];
+      const fx = colFx[px];
+      const g0 = grid[src + c0];
+      rowFields[dst + px] = g0 + (grid[src + c0 + 1] - g0) * fx;
+      const m0 = mask[src + c0];
+      rowMasks[dst + px] = m0 + (mask[src + c0 + 1] - m0) * fx;
     }
   }
 
-  return { heightField: heightsField, valid };
-}
+  const heightField = new Float32Array(size * size);
+  const valid = new Uint8Array(size * size);
+  for (let py = 0; py < size; py++) {
+    const r0 = row0s[py];
+    const fy = rowFy[py];
+    const a = r0 * size;
+    const b = a + size;
+    const out = py * size;
+    for (let px = 0; px < size; px++) {
+      const top = rowFields[a + px];
+      heightField[out + px] = top + (rowFields[b + px] - top) * fy;
+      const mtop = rowMasks[a + px];
+      valid[out + px] = mtop + (rowMasks[b + px] - mtop) * fy >= 0.5 ? 1 : 0;
+    }
+  }
 
-function lutOffset(height: number): number {
-  return clamp(Math.round((height - PALETTE_MIN_HEIGHT) * LUT_SCALE), 0, LUT_SIZE - 1) * 3;
+  return { heightField, valid };
 }
 
 /** Draw an official image and replace everything outside Bavaria with warm paper. */
@@ -150,21 +174,21 @@ function makeMaskedImageCanvas(
   return canvas;
 }
 
+/** Add contour lines and a few elevation numbers on top of already-coloured relief. */
 function makeHeightsCanvas(
   baseData: Uint8ClampedArray,
   heightField: Float32Array,
   valid: Uint8Array,
   interval: number,
   size: number,
-  relic = false,
 ): HTMLCanvasElement {
   const out = new ImageData(new Uint8ClampedArray(baseData), size, size);
   const data = out.data;
-  const inkR = relic ? 20 : CONTOUR_INK[0];
-  const inkG = relic ? 24 : CONTOUR_INK[1];
-  const inkB = relic ? 44 : CONTOUR_INK[2];
-  const majorAlpha = relic ? 0.68 : 0.54;
-  const minorAlpha = relic ? 0.44 : 0.32;
+  const inkR = CONTOUR_INK[0];
+  const inkG = CONTOUR_INK[1];
+  const inkB = CONTOUR_INK[2];
+  const majorAlpha = 0.64;
+  const minorAlpha = 0.42;
 
   for (let py = 1; py < size - 1; py++) {
     const rowStart = py * size;
@@ -175,16 +199,15 @@ function makeHeightsCanvas(
       const h = heightField[idx];
       const gx = (heightField[idx + 1] - heightField[idx - 1]) * 0.5;
       const gy = (heightField[idx + size] - heightField[idx - size]) * 0.5;
-      const grad = Math.hypot(gx, gy);
+      const grad = Math.sqrt(gx * gx + gy * gy);
       if (grad < 1e-4) continue;
 
       const level = Math.round(h / interval);
-      const distanceMeters = Math.abs(h - level * interval);
-      const pxDist = distanceMeters / grad;
+      const pxDist = Math.abs(h - level * interval) / grad;
       if (pxDist > 1.15) continue;
 
       const major = ((level % 5) + 5) % 5 === 0;
-      const width = major ? (relic ? 1.35 : 1.2) : relic ? 0.8 : 0.7;
+      const width = major ? 1.35 : 0.8;
       const alpha = clamp(1 - pxDist / width, 0, 1) * (major ? majorAlpha : minorAlpha);
       if (alpha <= 0.004) continue;
 
@@ -198,13 +221,13 @@ function makeHeightsCanvas(
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  canvas.getContext('2d')!.putImageData(out, 0, 0);
-
-  if (relic) drawContourLabels(canvas.getContext('2d')!, heightField, valid, interval, size);
+  const ctx = canvas.getContext('2d')!;
+  ctx.putImageData(out, 0, 0);
+  drawContourLabels(ctx, heightField, valid, interval, size);
   return canvas;
 }
 
-/** Write a few elevation numbers on every fifth contour line (relic hunting mode). */
+/** Write a few elevation numbers on every fifth contour line. */
 function drawContourLabels(
   ctx: CanvasRenderingContext2D,
   heightField: Float32Array,
@@ -284,31 +307,16 @@ function buildShadeField(relief: ImageBitmap, valid: Uint8Array, size: number): 
   return field;
 }
 
-/** Multiply the colors by the hillshade, from `low` on the darkest slope to `high` on lit ground. */
-function applyShading(
-  baseData: Uint8ClampedArray,
-  shade: Float32Array,
-  low: number,
-  high: number,
-): Uint8ClampedArray {
-  const data = new Uint8ClampedArray(baseData);
+/** Multiply the colors by the hillshade, in place, from `low` on the darkest slope to `high` on lit ground. */
+function applyShading(baseData: Uint8ClampedArray, shade: Float32Array, low: number, high: number): void {
   for (let p = 0, i = 0; p < shade.length; p++, i += 4) {
     const s = shade[p];
     if (s >= 1) continue;
     const factor = low + (high - low) * s;
-    data[i] = clamp(data[i] * factor, 0, 255);
-    data[i + 1] = clamp(data[i + 1] * factor, 0, 255);
-    data[i + 2] = clamp(data[i + 2] * factor, 0, 255);
+    baseData[i] = clamp(baseData[i] * factor, 0, 255);
+    baseData[i + 1] = clamp(baseData[i + 1] * factor, 0, 255);
+    baseData[i + 2] = clamp(baseData[i + 2] * factor, 0, 255);
   }
-  return data;
-}
-
-function dataToCanvas(data: Uint8ClampedArray, size: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data), size, size), 0, 0);
-  return canvas;
 }
 
 interface Prepared3D {
@@ -318,26 +326,27 @@ interface Prepared3D {
   paperData: Uint8ClampedArray;
 }
 
+// The resampled height field belongs to one terrain payload; keep it while that payload lives
+// so a second surface (for example LiDAR after aerial) does not resample 2048 × 2048 pixels again.
+const preparedCache = new WeakMap<HeightGridData, Prepared3D>();
+
 function prepare(heights: HeightGridData): Prepared3D {
+  const existing = preparedCache.get(heights);
+  if (existing) return existing;
   const size = TEXTURE_SIZE;
-  const paper = makePaperCanvas(size);
-  const paperData = paper.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, size, size).data;
   const { heightField, valid } = buildFields(heights, size);
-  return { size, heightField, valid, paperData };
+  const prep: Prepared3D = { size, heightField, valid, paperData: getPaperData() };
+  preparedCache.set(heights, prep);
+  return prep;
 }
 
-/** Fill an ImageData with the absolute (Bavaria-wide) ramp, or with relative colors when local. */
-function fillRamp(
-  prep: Prepared3D,
-  heights: HeightGridData,
-  local: boolean,
-  relic: boolean,
-): Uint8ClampedArray {
+/** Fill an ImageData with the same ramp as the 2D overlay, stretched across the heights in view. */
+function fillRamp(prep: Prepared3D, heights: HeightGridData): Uint8ClampedArray {
   const { size, heightField, valid, paperData } = prep;
   const data = new Uint8ClampedArray(size * size * 4);
   const total = size * size;
   const range = Math.max(heights.max - heights.min, 0.5);
-  const localLut = relic ? null : LOCAL_LUT;
+  const invRange = 1 / range;
   for (let idx = 0; idx < total; idx++) {
     const o = idx * 4;
     if (!valid[idx]) {
@@ -347,54 +356,34 @@ function fillRamp(
       data[o + 3] = 255;
       continue;
     }
-    const h = heightField[idx];
-    if (local) {
-      const t = clamp((h - heights.min) / range, 0, 1);
-      if (localLut) {
-        const ll = Math.round(t * LOCAL_LUT_SCALE) * 3;
-        data[o] = localLut[ll];
-        data[o + 1] = localLut[ll + 1];
-        data[o + 2] = localLut[ll + 2];
-      } else {
-        const [r, g, b] = relicAtT(t);
-        data[o] = r;
-        data[o + 1] = g;
-        data[o + 2] = b;
-      }
-    } else {
-      const l = lutOffset(h);
-      data[o] = LUT[l];
-      data[o + 1] = LUT[l + 1];
-      data[o + 2] = LUT[l + 2];
-    }
+    const t = clamp((heightField[idx] - heights.min) * invRange, 0, 1);
+    const l = ((t * LOCAL_LUT_SCALE + 0.5) | 0) * 3;
+    data[o] = LOCAL_LUT[l];
+    data[o + 1] = LOCAL_LUT[l + 1];
+    data[o + 2] = LOCAL_LUT[l + 2];
     data[o + 3] = 255;
   }
   return data;
 }
 
-/** 3D: absolute height tint × official hillshade (LiDAR relief surface). */
-export function buildLidarTexture(heights: HeightGridData, relief: ImageBitmap | null): HTMLCanvasElement | undefined {
-  if (!relief) return undefined;
+/** 3D: the bare official hillshade (LiDAR relief surface), masked to Bavaria. */
+export function buildLidarTexture(heights: HeightGridData, relief: ImageBitmap): HTMLCanvasElement {
   const prep = prepare(heights);
-  const shade = buildShadeField(relief, prep.valid, prep.size);
-  const base = fillRamp(prep, heights, false, false);
-  return dataToCanvas(applyShading(base, shade, 0.34, 1.02), prep.size);
+  return makeMaskedImageCanvas(relief, prep.valid, prep.paperData, prep.size);
 }
 
-/** 3D: local height ramp with soft hillshade and contour lines. */
+/** 3D: height colours with soft hillshade and contour lines. Same colours as the 2D map. */
 export function buildHeightsTexture(
   heights: HeightGridData,
   relief: ImageBitmap | null,
-  relic = false,
 ): HTMLCanvasElement {
   const prep = prepare(heights);
-  const shade = relief ? buildShadeField(relief, prep.valid, prep.size) : null;
-  const base = fillRamp(prep, heights, true, relic);
-  const shaded = shade ? applyShading(base, shade, relic ? 0.46 : 0.58, relic ? 1.06 : 1.05) : base;
-  const interval = relic
-    ? niceContourInterval(Math.max(heights.max - heights.min, 0.5) * 0.55)
-    : heights.contourInterval;
-  return makeHeightsCanvas(shaded, prep.heightField, prep.valid, interval, prep.size, relic);
+  const base = fillRamp(prep, heights);
+  if (relief) {
+    const shade = buildShadeField(relief, prep.valid, prep.size);
+    applyShading(base, shade, 0.52, 1.05);
+  }
+  return makeHeightsCanvas(base, prep.heightField, prep.valid, heights.contourInterval, prep.size);
 }
 
 /** 3D: official DOP20 aerial photo, masked to Bavaria. */

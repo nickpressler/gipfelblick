@@ -4,8 +4,8 @@ import type {
   HeightBox,
   HeightGridData,
   Place,
-  SurfaceStyle,
   TerrainPayload,
+  TerrainSurface,
   TerrainTextures,
   UTM,
 } from '../types';
@@ -533,7 +533,7 @@ async function fetchWmsBitmap(
 async function fetchTerrain(
   place: Place,
   area: AreaPreset,
-  style: SurfaceStyle,
+  surface: TerrainSurface,
   signal?: AbortSignal,
 ): Promise<TerrainPayload> {
   const pin = lonLatToUtm32(place.lon, place.lat);
@@ -553,15 +553,15 @@ async function fetchTerrain(
   // fetched on demand when the user switches to them.
   const heightPromise = fetchHeightGrid(pin, viewE, viewN, half, signal);
   const dopPromise =
-    style === 'aerial' ? fetchWmsBitmap(WMS_DOP20, 'by_dop20c', bounds, signal) : Promise.resolve(null);
-  const reliefPromise =
-    style === 'lidar' || style === 'heights'
-      ? fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal)
-      : Promise.resolve(null);
+    surface === 'aerial' ? fetchWmsBitmap(WMS_DOP20, 'by_dop20c', bounds, signal) : Promise.resolve(null);
+  const reliefNeeded = surface === 'lidar' || surface === 'heights';
+  const reliefPromise = reliefNeeded
+    ? fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal)
+    : Promise.resolve(null);
   // Close-up views show the Uraufnahme parcel maps; wider views show the Positionsblätter.
   const historicLayer = area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
   const historicPromise =
-    style === 'historic'
+    surface === 'historic'
       ? fetchWmsBitmap(WMS_HISTORIC, historicLayer, bounds, signal)
       : Promise.resolve(null);
 
@@ -575,8 +575,9 @@ async function fetchTerrain(
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  const textures: TerrainTextures = { heights: buildHeightsTexture(heights, relief) };
-  const surfaceFailed: Partial<Record<SurfaceStyle, boolean>> = {};
+  // Build only the texture that is shown now; other surfaces are built when they are picked.
+  const textures: TerrainTextures = {};
+  const surfaceFailed: Partial<Record<TerrainSurface, boolean>> = {};
   let hasAerial = false;
   let hasRelief = false;
   let hasHistoric = false;
@@ -584,20 +585,24 @@ async function fetchTerrain(
   if (dop) {
     textures.aerial = buildAerialTexture(heights, dop);
     hasAerial = true;
-  } else if (style === 'aerial') {
+  } else if (surface === 'aerial') {
     surfaceFailed.aerial = true;
   }
   if (relief) {
     hasRelief = true;
-    if (style === 'lidar') textures.lidar = buildLidarTexture(heights, relief);
-  } else if (style === 'lidar') {
+    if (surface === 'lidar') textures.lidar = buildLidarTexture(heights, relief);
+  } else if (surface === 'lidar') {
     surfaceFailed.lidar = true;
   }
   if (historic) {
     textures.historic = buildHistoricTexture(heights, historic);
     hasHistoric = true;
-  } else if (style === 'historic') {
+  } else if (surface === 'historic') {
     surfaceFailed.historic = true;
+  }
+  if (surface === 'heights') {
+    // Height colours still work without the official hillshade; it only adds extra depth.
+    textures.heights = buildHeightsTexture(heights, relief ?? null);
   }
 
   dop?.close();
@@ -621,7 +626,7 @@ async function fetchTerrain(
 export async function loadTerrain(
   place: Place,
   area: AreaPreset,
-  style: SurfaceStyle,
+  surface: TerrainSurface,
   signal?: AbortSignal,
 ): Promise<TerrainPayload> {
   const key = placeFetchKey(place, area);
@@ -632,7 +637,7 @@ export async function loadTerrain(
     return cached;
   }
 
-  const payload = await fetchTerrain(place, area, style, signal);
+  const payload = await fetchTerrain(place, area, surface, signal);
   payload.key = key;
   terrainCache.set(key, payload);
   while (terrainCache.size > MAX_CACHE) {
@@ -644,31 +649,45 @@ export async function loadTerrain(
 }
 
 /**
- * Fetch one image surface for a terrain that is already loaded.
- * Returns false when the official service does not answer with an image.
+ * Fetch one surface for a terrain that is already loaded, and build its texture.
+ * Returns false only when a base surface image cannot be fetched.
+ * Height colours always succeed: the official hillshade is optional for them.
  */
 export async function ensureSurface(
   terrain: TerrainPayload,
-  style: SurfaceStyle,
+  surface: TerrainSurface,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (style === 'heights' || terrain.textures[style]) return true;
-  if (terrain.surfaceFailed?.[style]) return false;
+  if (terrain.textures[surface]) return true;
+  if (terrain.surfaceFailed?.[surface]) return false;
 
   const { heights } = terrain;
   let bitmap: ImageBitmap | null = null;
-  if (style === 'aerial') {
+  if (surface === 'aerial') {
     bitmap = await fetchWmsBitmap(WMS_DOP20, 'by_dop20c', heights.bounds, signal);
-  } else if (style === 'lidar') {
+  } else if (surface === 'lidar' || surface === 'heights') {
     bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
-  } else if (style === 'historic') {
+  } else if (surface === 'historic') {
     const layer = terrain.area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
     bitmap = await fetchWmsBitmap(WMS_HISTORIC, layer, heights.bounds, signal);
   }
 
+  if (surface === 'heights') {
+    if (signal?.aborted) {
+      bitmap?.close();
+      return false;
+    }
+    terrain.textures.heights = buildHeightsTexture(heights, bitmap ?? null);
+    if (bitmap) {
+      terrain.hasRelief = true;
+      bitmap.close();
+    }
+    return true;
+  }
+
   if (!bitmap) {
     if (signal?.aborted) return false;
-    terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [style]: true };
+    terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [surface]: true };
     return false;
   }
   if (signal?.aborted) {
@@ -676,21 +695,32 @@ export async function ensureSurface(
     return false;
   }
 
-  if (style === 'aerial') {
+  if (surface === 'aerial') {
     terrain.textures.aerial = buildAerialTexture(heights, bitmap);
     terrain.hasAerial = true;
-  } else if (style === 'lidar') {
+  } else if (surface === 'lidar') {
     const lidar = buildLidarTexture(heights, bitmap);
     if (lidar) terrain.textures.lidar = lidar;
     terrain.hasRelief = true;
-    // Height colours get the hillshade once it is available.
-    terrain.textures.heights = buildHeightsTexture(heights, bitmap);
   } else {
     terrain.textures.historic = buildHistoricTexture(heights, bitmap);
     terrain.hasHistoric = true;
   }
   bitmap.close();
-  return !!terrain.textures[style];
+  return !!terrain.textures[surface];
+}
+
+/** Official heights at a list of WGS84 points in one request (used by the measure tool). */
+export async function fetchHeightsAt(
+  points: Array<{ lat: number; lon: number }>,
+  signal?: AbortSignal,
+): Promise<Array<number | null>> {
+  if (points.length === 0) return [];
+  const coords: Array<[number, number]> = points.map((p) => {
+    const u = lonLatToUtm32(p.lon, p.lat);
+    return [Math.round(u.e * 100) / 100, Math.round(u.n * 100) / 100];
+  });
+  return fetchHeightValues(coords, signal);
 }
 
 /** Read the official height at one spot (a single small helper request, about a second). */

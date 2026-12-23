@@ -10,7 +10,9 @@ import {
   Map as MapIcon,
   Mountain,
   MousePointer2,
+  Palette,
   RefreshCw,
+  Ruler,
   SlidersHorizontal,
   TriangleAlert,
   WifiOff,
@@ -25,24 +27,28 @@ import type {
   ProbeInfo,
   SurfaceStyle,
   TerrainPayload,
+  TerrainSurface,
   ViewKind,
 } from '../types';
 import {
   AREA_LABEL,
+  COLORS_META,
   EXAGGERATION,
   STYLE_META,
 } from '../types';
 import { CATEGORY_META, PLACES_BY_ID } from '../data/places';
 import { formatCoord, formatMeters } from '../lib/format';
-import { absoluteHeightGradient, relativeHeightGradient, relicGradient } from '../lib/palette';
+import { relativeHeightGradient } from '../lib/palette';
+import type { MeasureMode, MeasurePoint, MeasureProfile } from '../lib/measure';
 import type { Summit } from '../lib/summits';
 import { LogoMark } from './Logo';
 import { MapView, type FlyRequest, type InitialMapView } from './MapView';
+import { MeasurePanel } from './MeasurePanel';
 import { ModeSwitch } from './ModeSwitch';
 import { TerrainCanvas, type TerrainCanvasHandle } from './TerrainCanvas';
 import { StyleGlyph, ViewSettings } from './ViewSettings';
 
-const STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic', 'heights'];
+const STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
 
 export type PinHeightStatus = 'loading' | 'ready' | 'none' | 'error';
 
@@ -55,6 +61,7 @@ interface StageProps {
   status: 'loading' | 'ready' | 'error';
   errorMessage: string | null;
   style: SurfaceStyle;
+  colors: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
@@ -71,7 +78,13 @@ interface StageProps {
   overlayLoading: boolean;
   flyRequest: FlyRequest | null;
   initialView: InitialMapView;
+  measureOpen: boolean;
+  measureMode: MeasureMode;
+  measurePoints: MeasurePoint[];
+  measureProfile: MeasureProfile | null;
+  measureProfileLoading: boolean;
   onStyle(style: SurfaceStyle): void;
+  onColors(colors: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -93,6 +106,12 @@ interface StageProps {
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
+  onToggleMeasure(): void;
+  onMeasurePoint(lat: number, lon: number): void;
+  onMeasureMode(mode: MeasureMode): void;
+  onMeasureUndo(): void;
+  onMeasureClear(): void;
+  onMeasureClose(): void;
 }
 
 export function Stage({
@@ -104,6 +123,7 @@ export function Stage({
   status,
   errorMessage,
   style,
+  colors,
   area,
   exag,
   spin,
@@ -120,7 +140,13 @@ export function Stage({
   overlayLoading,
   flyRequest,
   initialView,
+  measureOpen,
+  measureMode,
+  measurePoints,
+  measureProfile,
+  measureProfileLoading,
   onStyle,
+  onColors,
   onArea,
   onExag,
   onSpin,
@@ -142,6 +168,12 @@ export function Stage({
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
+  onToggleMeasure,
+  onMeasurePoint,
+  onMeasureMode,
+  onMeasureUndo,
+  onMeasureClear,
+  onMeasureClose,
 }: StageProps) {
   const canvasRef = useRef<TerrainCanvasHandle>(null);
   const probeTagRef = useRef<HTMLDivElement>(null);
@@ -150,6 +182,9 @@ export function Stage({
   const isMap = !view3d;
   const cachedPlace = PLACES_BY_ID[place.id];
   const effectiveKnownHeight = place.knownHeight ?? cachedPlace?.knownHeight;
+  // Height colours are a layer on top of any surface; in 3D that layer is the 'heights' texture.
+  const effective3d: TerrainSurface = colors ? 'heights' : style;
+  const measureActive = isMap && measureOpen;
 
   useEffect(() => {
     if (!probe) canvasRef.current?.clearProbe();
@@ -165,11 +200,19 @@ export function Stage({
   const boundary = view3d && fresh && terrain ? terrain.heights.hasMissing : false;
   const refreshing = view3d && status === 'loading' && !!terrain && !fresh;
   const initialLoading = view3d && status === 'loading' && !terrain;
-  const surfaceNotice = view3d && fresh && surfaceLoading && style !== 'heights' && !offline && !errorMessage;
-  const mapBusyNotice = isMap && overlayLoading && style === 'heights' && !offline;
+  const surfaceName =
+    effective3d === 'aerial'
+      ? 'aerial photo'
+      : effective3d === 'lidar'
+        ? 'LiDAR relief image'
+        : effective3d === 'historic'
+          ? 'historical map'
+          : 'height colours';
+  const surfaceNotice = view3d && fresh && surfaceLoading && !offline && !errorMessage;
+  const mapBusyNotice = isMap && overlayLoading && colors && !offline;
   const showCompactControls = isMobileUi || !fullDock;
   const Heading = isMobileUi ? 'h1' : 'h2';
-  const overlayShown = isMap && style === 'heights' && overlayInfo != null;
+  const overlayShown = isMap && colors && overlayInfo != null;
 
   const heightChip = (
     <span className="meta-chip meta-chip--height">
@@ -226,15 +269,25 @@ export function Stage({
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
-
-  const surfaceName =
-    style === 'aerial' ? 'aerial photo' : style === 'lidar' ? 'LiDAR relief image' : 'historical map';
+  const colorsButton = (extraClass: string) => (
+    <button
+      type="button"
+      className={`quick-style__btn quick-style__btn--colors ${extraClass} ${colors ? 'is-selected' : ''}`}
+      aria-pressed={colors}
+      aria-label={COLORS_META.label}
+      title={`${COLORS_META.label} — ${COLORS_META.blurb}`}
+      onClick={() => onColors(!colors)}
+    >
+      <Palette size={17} aria-hidden="true" />
+      <span>Colours</span>
+    </button>
+  );
 
   return (
     <main
       className={`stage ${isMap ? 'stage--map' : 'stage--3d'} ${isMobileUi ? 'stage--mobile' : ''} ${
         showCompactControls ? 'stage--compact' : ''
-      } ${status === 'error' && view3d ? 'is-error' : ''}`}
+      } ${measureActive ? 'stage--measuring' : ''} ${status === 'error' && view3d ? 'is-error' : ''}`}
       aria-label={isMap ? 'Map of Bavaria' : '3D terrain viewer'}
       aria-busy={view3d && status === 'loading'}
     >
@@ -246,10 +299,15 @@ export function Stage({
           place={place}
           style={style}
           mode={mode}
+          colors={colors}
           initialView={initialView}
           flyRequest={flyRequest}
+          measureActive={measureActive}
+          measureMode={measureMode}
+          measurePoints={measurePoints}
           onPick={onMapPick}
           onSummitPick={onSummitPick}
+          onMeasurePoint={onMeasurePoint}
           onOverlayInfo={onOverlayInfo}
           onOverlayLoading={onOverlayLoading}
           onOverlayError={onOverlayError}
@@ -261,7 +319,7 @@ export function Stage({
           <TerrainCanvas
             ref={canvasRef}
             terrain={terrain}
-            style={style}
+            style={effective3d}
             textureRev={textureRev}
             exaggeration={EXAGGERATION[exag]}
             spin={spin}
@@ -311,6 +369,18 @@ export function Stage({
               <span>Gipfelblick</span>
             </div>
             <div className="mobile-actions">
+              {isMap && (
+                <button
+                  type="button"
+                  className={`glass-icon-btn ${measureActive ? 'is-on' : ''}`}
+                  onClick={onToggleMeasure}
+                  aria-label={measureActive ? 'Close measure' : 'Measure distance or area'}
+                  aria-pressed={measureActive}
+                  title={measureActive ? 'Close measure' : 'Measure distance or area'}
+                >
+                  <Ruler size={18} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 className={`glass-icon-btn glass-toggle-btn ${view3d ? 'is-on' : ''}`}
@@ -447,6 +517,7 @@ export function Stage({
               </button>
             );
           })}
+          {colorsButton('')}
           <span className="quick-style__sep" aria-hidden="true" />
           <button
             type="button"
@@ -467,12 +538,14 @@ export function Stage({
           </div>
           <ViewSettings
             style={style}
+            colors={colors}
             area={area}
             exag={exag}
             spin={spin}
             is3d={view3d}
             mode={mode}
             onStyle={onStyle}
+            onColors={onColors}
             onArea={onArea}
             onExag={onExag}
             onSpin={onSpin}
@@ -489,17 +562,8 @@ export function Stage({
                 <small>Low</small>
                 <strong>{formatMeters(terrain.heights.min)}</strong>
               </span>
-              {style !== 'aerial' && style !== 'historic' && (
-                <span
-                  className="legend-bar"
-                  style={{
-                    background:
-                      style === 'heights'
-                        ? relativeHeightGradient()
-                        : absoluteHeightGradient(terrain.heights.min, terrain.heights.max),
-                  }}
-                  aria-hidden="true"
-                />
+              {effective3d === 'heights' && (
+                <span className="legend-bar" style={{ background: relativeHeightGradient() }} aria-hidden="true" />
               )}
               <span className="stat" title="Highest ground in view">
                 <small>High</small>
@@ -523,7 +587,7 @@ export function Stage({
                   </span>
                   <span
                     className="legend-bar"
-                    style={{ background: overlayInfo.relic ? relicGradient() : relativeHeightGradient() }}
+                    style={{ background: relativeHeightGradient() }}
                     aria-hidden="true"
                   />
                   <span className="stat" title="Highest ground in this map view">
@@ -565,6 +629,33 @@ export function Stage({
             </button>
           )}
         </div>
+      )}
+
+      {isMap && !isMobileUi && (
+        <button
+          type="button"
+          className={`measure-fab ${measureActive ? 'is-on' : ''}`}
+          onClick={onToggleMeasure}
+          aria-pressed={measureActive}
+          aria-label={measureActive ? 'Close measure' : 'Measure distance or area'}
+          title={measureActive ? 'Close measure' : 'Measure distance or area'}
+        >
+          <Ruler size={16} aria-hidden="true" />
+          <span>Measure</span>
+        </button>
+      )}
+
+      {measureActive && (
+        <MeasurePanel
+          mode={measureMode}
+          points={measurePoints}
+          profile={measureProfile}
+          profileLoading={measureProfileLoading}
+          onMode={onMeasureMode}
+          onUndo={onMeasureUndo}
+          onClear={onMeasureClear}
+          onClose={onMeasureClose}
+        />
       )}
 
       {offline && (

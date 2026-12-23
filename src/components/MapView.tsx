@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl';
+import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { CircleAlert } from 'lucide-react';
 import type { AppMode, OverlayInfo, Place, SurfaceStyle } from '../types';
 import { WMS_DOP20, WMS_HISTORIC, WMS_RELIEF, fetchHeightGridForBounds } from '../lib/api';
 import { buildHeightOverlay } from '../lib/heightOverlay';
+import type { MeasureMode, MeasurePoint } from '../lib/measure';
 import { loadSummits, summitsInBounds, type Summit } from '../lib/summits';
 
 export interface FlyRequest {
@@ -28,10 +30,16 @@ interface MapViewProps {
   place: Place;
   style: SurfaceStyle;
   mode: AppMode;
+  /** Height colours layer on top of the chosen surface. Same look in every mode. */
+  colors: boolean;
   initialView: InitialMapView;
   flyRequest: FlyRequest | null;
+  measureActive: boolean;
+  measureMode: MeasureMode;
+  measurePoints: MeasurePoint[];
   onPick(lat: number, lon: number): void;
   onSummitPick(summit: Summit): void;
+  onMeasurePoint(lat: number, lon: number): void;
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
@@ -50,6 +58,7 @@ interface MapApi {
   scheduleRefresh(delay?: number): void;
   refreshOverlay(): void;
   refreshSummits(): void;
+  refreshMeasure(): void;
 }
 
 const BAVARIA_BOUNDS: [[number, number], [number, number]] = [
@@ -68,9 +77,13 @@ const DATA_NORTH = 50.72;
 
 /** Zoom at which the historical surface switches from Positionsblätter to Uraufnahme. */
 const HIST_SPLIT_ZOOM = 15.4;
-const OVERLAY_N = 65;
-const RELIC_OVERLAY_N = 97;
+const OVERLAY_N = 97;
 const MAX_OVERLAY_CACHE = 6;
+const EMPTY_GEOJSON = { type: 'FeatureCollection', features: [] };
+
+// MapLibre's worker is a separate file. Point it at the URL the bundler emits, so GeoJSON
+// sources (the measure line, area and points) also work in the built app.
+setWorkerUrl(maplibreWorkerUrl);
 
 function wmsTileUrl(base: string, layer: string): string {
   return (
@@ -80,10 +93,11 @@ function wmsTileUrl(base: string, layer: string): string {
 }
 
 function buildStyle(): Record<string, unknown> {
-  const raster = (opacity = 1) => ({
-    'raster-fade-duration': 140,
+  const raster = (opacity = 1, extra: Record<string, unknown> = {}) => ({
+    'raster-fade-duration': 120,
     'raster-opacity': opacity,
     'raster-resampling': 'linear',
+    ...extra,
   });
   return {
     version: 8,
@@ -114,26 +128,41 @@ function buildStyle(): Record<string, unknown> {
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#e7e1d4' } },
       { id: 'dop20', type: 'raster', source: 'dop20', layout: { visibility: 'none' }, paint: raster() },
-      { id: 'relief', type: 'raster', source: 'relief', layout: { visibility: 'none' }, paint: raster() },
+      { id: 'relief', type: 'raster', source: 'relief', layout: { visibility: 'none' }, paint: raster(1, { 'raster-contrast': 0.1, 'raster-brightness-min': 0.03, 'raster-brightness-max': 0.99 }) },
       { id: 'hist-pos', type: 'raster', source: 'hist-pos', layout: { visibility: 'none' }, paint: raster() },
       { id: 'hist-ur', type: 'raster', source: 'hist-ur', layout: { visibility: 'none' }, paint: raster() },
     ],
   };
 }
 
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Could not encode the height colours.'));
+    }, 'image/png');
+  });
+}
+
 /**
  * The main 2D map: official WMS imagery tiles you can pan and zoom freely across Bavaria,
- * plus the coloured height overlay in "heights" style and summit markers in hiking mode.
+ * an optional height colour overlay (same colours in every mode), summit markers in hiking
+ * mode, and the measure line or area.
  */
 export function MapView({
   active,
   place,
   style,
   mode,
+  colors,
   initialView,
   flyRequest,
+  measureActive,
+  measureMode,
+  measurePoints,
   onPick,
   onSummitPick,
+  onMeasurePoint,
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
@@ -156,19 +185,39 @@ export function MapView({
     active,
     style,
     mode,
+    colors,
+    measureActive,
+    measureMode,
     onPick,
     onSummitPick,
+    onMeasurePoint,
     onOverlayInfo,
     onOverlayLoading,
     onOverlayError,
   });
-  propsRef.current = { active, style, mode, onPick, onSummitPick, onOverlayInfo, onOverlayLoading, onOverlayError };
+  propsRef.current = {
+    active,
+    style,
+    mode,
+    colors,
+    measureActive,
+    measureMode,
+    onPick,
+    onSummitPick,
+    onMeasurePoint,
+    onOverlayInfo,
+    onOverlayLoading,
+    onOverlayError,
+  };
+
+  const measurePointsRef = useRef<MeasurePoint[]>(measurePoints);
+  measurePointsRef.current = measurePoints;
 
   const initialRef = useRef(initialView);
   const placeRef = useRef(place);
   placeRef.current = place;
 
-  // Mount once: create the map, pin and marker/layer logic.
+  // Mount once: create the map, pin, overlay, summit and measure logic.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -188,7 +237,7 @@ export function MapView({
         pitchWithRotate: false,
         touchPitch: false,
         renderWorldCopies: false,
-        fadeDuration: 140,
+        fadeDuration: 130,
         style: buildStyle() as never,
       });
     } catch (err) {
@@ -220,35 +269,31 @@ export function MapView({
     const syncLayers = () => {
       if (!styleReadyRef.current) return;
       const current = propsRef.current;
-      const relic = current.mode === 'relic';
       setVis('dop20', current.style === 'aerial');
-      setVis('relief', current.style === 'lidar' || current.style === 'heights');
+      setVis('relief', current.style === 'lidar');
       syncHist();
-      if (overlayLayerRef.current) {
-        setVis('height-overlay', current.style === 'heights');
-        try {
-          map.setPaintProperty('height-overlay', 'raster-opacity', relic ? 1 : 0.94);
-        } catch {
-          // The overlay layer might still be settling; the next refresh sets it again.
-        }
-      }
+      if (overlayLayerRef.current) setVis('height-overlay', current.colors);
     };
 
-    const applyOverlay = (entry: CachedOverlay, relic: boolean) => {
+    const applyOverlay = (entry: CachedOverlay) => {
       if (!styleReadyRef.current) return;
       const current = propsRef.current;
       if (!overlayLayerRef.current) {
         map.addSource('height-overlay', { type: 'image', url: entry.url, coordinates: entry.coordinates });
-        map.addLayer({
-          id: 'height-overlay',
-          type: 'raster',
-          source: 'height-overlay',
-          paint: {
-            'raster-opacity': relic ? 1 : 0.94,
-            'raster-fade-duration': 0,
-            'raster-resampling': 'linear',
-          },
-        });
+        const before = map.getLayer('measure-area') ? 'measure-area' : undefined;
+        map.addLayer(
+          {
+            id: 'height-overlay',
+            type: 'raster',
+            source: 'height-overlay',
+            paint: {
+              'raster-opacity': 1,
+              'raster-fade-duration': 0,
+              'raster-resampling': 'linear',
+            },
+          } as never,
+          before,
+        );
         overlayLayerRef.current = true;
       } else {
         const source = map.getSource('height-overlay') as unknown as
@@ -256,19 +301,14 @@ export function MapView({
           | undefined;
         source?.updateImage({ url: entry.url, coordinates: entry.coordinates });
       }
-      setVis('height-overlay', current.style === 'heights');
-      try {
-        map.setPaintProperty('height-overlay', 'raster-opacity', relic ? 1 : 0.94);
-      } catch {
-        // Ignore; visibility is already correct.
-      }
+      setVis('height-overlay', current.colors);
       current.onOverlayInfo(entry.info);
       current.onOverlayLoading(false);
     };
 
     const refreshOverlay = async () => {
       const current = propsRef.current;
-      if (!current.active || current.style !== 'heights' || !styleReadyRef.current) return;
+      if (!current.active || !current.colors || !styleReadyRef.current) return;
       const bounds = map.getBounds();
       const west = Math.max(DATA_WEST, bounds.getWest());
       const east = Math.min(DATA_EAST, bounds.getEast());
@@ -276,14 +316,13 @@ export function MapView({
       const north = Math.min(DATA_NORTH, bounds.getNorth());
       if (!(east - west > 0.0006 && north - south > 0.0006)) return;
 
-      const relic = current.mode === 'relic';
-      const key = `${relic ? 'r' : 'h'}|${west.toFixed(4)}|${south.toFixed(4)}|${east.toFixed(4)}|${north.toFixed(4)}`;
+      const key = `${west.toFixed(4)}|${south.toFixed(4)}|${east.toFixed(4)}|${north.toFixed(4)}`;
       const seq = ++overlaySeqRef.current;
       overlayAbortRef.current?.abort();
 
       const cached = overlayCacheRef.current.get(key);
       if (cached) {
-        applyOverlay(cached, relic);
+        applyOverlay(cached);
         return;
       }
 
@@ -291,11 +330,7 @@ export function MapView({
       overlayAbortRef.current = controller;
       current.onOverlayLoading(true);
       try {
-        const box = await fetchHeightGridForBounds(
-          { west, south, east, north },
-          relic ? RELIC_OVERLAY_N : OVERLAY_N,
-          controller.signal,
-        );
+        const box = await fetchHeightGridForBounds({ west, south, east, north }, OVERLAY_N, controller.signal);
         if (controller.signal.aborted || seq !== overlaySeqRef.current) return;
         if (box.validCount === 0) {
           if (overlayLayerRef.current) setVis('height-overlay', false);
@@ -303,8 +338,10 @@ export function MapView({
           current.onOverlayLoading(false);
           return;
         }
-        const built = buildHeightOverlay(box, relic);
-        const info = built.info;
+        const built = buildHeightOverlay(box);
+        // Encode the PNG off the main thread so the map keeps moving smoothly.
+        const blob = await canvasToBlob(built.canvas);
+        if (controller.signal.aborted || seq !== overlaySeqRef.current) return;
         const coordinates: LngLatBox = [
           [west, north],
           [east, north],
@@ -312,18 +349,20 @@ export function MapView({
           [west, south],
         ];
         const entry: CachedOverlay = {
-          url: built.canvas.toDataURL('image/png'),
+          url: URL.createObjectURL(blob),
           coordinates,
-          info,
+          info: built.info,
         };
         const cache = overlayCacheRef.current;
         cache.set(key, entry);
         while (cache.size > MAX_OVERLAY_CACHE) {
           const firstKey = cache.keys().next().value as string | undefined;
           if (firstKey === undefined) break;
+          const old = cache.get(firstKey);
           cache.delete(firstKey);
+          if (old) URL.revokeObjectURL(old.url);
         }
-        applyOverlay(entry, relic);
+        applyOverlay(entry);
       } catch {
         if (controller.signal.aborted || seq !== overlaySeqRef.current) return;
         current.onOverlayLoading(false);
@@ -339,12 +378,12 @@ export function MapView({
     const refreshSummits = async () => {
       const seq = ++summitSeqRef.current;
       if (!styleReadyRef.current) return;
-      if (propsRef.current.mode !== 'hiking') {
+      if (propsRef.current.mode !== 'hiking' || propsRef.current.measureActive) {
         clearSummitMarkers();
         return;
       }
       const list = await loadSummits();
-      if (seq !== summitSeqRef.current || propsRef.current.mode !== 'hiking') return;
+      if (seq !== summitSeqRef.current || propsRef.current.mode !== 'hiking' || propsRef.current.measureActive) return;
       clearSummitMarkers();
       if (list.length === 0) return;
 
@@ -393,6 +432,41 @@ export function MapView({
       }
     };
 
+    const setGeo = (id: string, data: unknown) => {
+      const source = map.getSource(id) as GeoJSONSource | undefined;
+      source?.setData(data as never);
+    };
+
+    // Draw the measure line, polygon and corner points.
+    const refreshMeasure = () => {
+      if (!styleReadyRef.current) return;
+      const current = propsRef.current;
+      const pts = measurePointsRef.current;
+      if (!current.measureActive || pts.length === 0) {
+        setGeo('measure-line', EMPTY_GEOJSON);
+        setGeo('measure-area', EMPTY_GEOJSON);
+        setGeo('measure-points', EMPTY_GEOJSON);
+        return;
+      }
+      const coords = pts.map((p) => [p.lon, p.lat]);
+      const closed = current.measureMode === 'area' && coords.length >= 3;
+      const lineCoords = closed ? [...coords, coords[0]] : coords;
+      const feature = (geometry: unknown) => ({ type: 'Feature', properties: {}, geometry });
+      setGeo('measure-line', lineCoords.length >= 2 ? feature({ type: 'LineString', coordinates: lineCoords }) : EMPTY_GEOJSON);
+      setGeo(
+        'measure-area',
+        closed ? feature({ type: 'Polygon', coordinates: [[...coords, coords[0]]] }) : EMPTY_GEOJSON,
+      );
+      setGeo('measure-points', {
+        type: 'FeatureCollection',
+        features: pts.map((p, i) => ({
+          type: 'Feature',
+          properties: { i },
+          geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        })),
+      });
+    };
+
     const scheduleRefresh = (delay = 160) => {
       if (overlayTimerRef.current) window.clearTimeout(overlayTimerRef.current);
       overlayTimerRef.current = window.setTimeout(() => {
@@ -400,23 +474,64 @@ export function MapView({
         if (!styleReadyRef.current) return;
         syncLayers();
         const current = propsRef.current;
-        if (current.active && current.style === 'heights') void refreshOverlay();
+        if (current.active && current.colors) void refreshOverlay();
         void refreshSummits();
       }, delay);
     };
 
-    apiRef.current = { syncLayers, scheduleRefresh, refreshOverlay, refreshSummits };
+    apiRef.current = { syncLayers, scheduleRefresh, refreshOverlay, refreshSummits, refreshMeasure };
 
     map.on('load', () => {
       styleReadyRef.current = true;
       if (initial.fitBavaria) {
         map.fitBounds(BAVARIA_BOUNDS, { padding: 28, duration: 0 });
       }
+      // Measure geometry sits above the height colours.
+      map.addSource('measure-area', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      map.addSource('measure-line', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      map.addSource('measure-points', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      map.addLayer({
+        id: 'measure-area',
+        type: 'fill',
+        source: 'measure-area',
+        paint: { 'fill-color': '#d9f36b', 'fill-opacity': 0.2 },
+      });
+      map.addLayer({
+        id: 'measure-line-casing',
+        type: 'line',
+        source: 'measure-line',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#fbf8f1', 'line-width': 6.5, 'line-opacity': 0.92 },
+      });
+      map.addLayer({
+        id: 'measure-line',
+        type: 'line',
+        source: 'measure-line',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#102a20', 'line-width': 2.8 },
+      });
+      map.addLayer({
+        id: 'measure-points',
+        type: 'circle',
+        source: 'measure-points',
+        paint: {
+          'circle-radius': 5.5,
+          'circle-color': '#d9f36b',
+          'circle-stroke-color': '#102a20',
+          'circle-stroke-width': 2.2,
+        },
+      });
       syncLayers();
+      refreshMeasure();
       scheduleRefresh(0);
     });
     map.on('click', (event) => {
-      propsRef.current.onPick(event.lngLat.lat, event.lngLat.lng);
+      const current = propsRef.current;
+      if (current.measureActive) {
+        current.onMeasurePoint(event.lngLat.lat, event.lngLat.lng);
+        return;
+      }
+      current.onPick(event.lngLat.lat, event.lngLat.lng);
     });
     map.on('moveend', () => scheduleRefresh());
     map.on('zoom', () => syncHist());
@@ -448,6 +563,9 @@ export function MapView({
       overlaySeqRef.current++;
       summitSeqRef.current++;
       clearSummitMarkers();
+      for (const entry of overlayCacheRef.current.values()) URL.revokeObjectURL(entry.url);
+      overlayCacheRef.current.clear();
+      container.classList.remove('is-measuring');
       apiRef.current = null;
       pinRef.current = null;
       mapRef.current = null;
@@ -459,15 +577,15 @@ export function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // React to view, surface and mode changes.
+  // React to view, surface, colour and mode changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     if (active) map.resize();
     apiRef.current?.syncLayers();
-    if (active && style === 'heights') {
+    if (active && colors) {
       apiRef.current?.refreshOverlay();
-    } else if (style !== 'heights') {
+    } else if (!colors) {
       overlayAbortRef.current?.abort();
       overlaySeqRef.current++;
       onOverlayInfo(null);
@@ -475,7 +593,24 @@ export function MapView({
     }
     apiRef.current?.refreshSummits();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, style, mode]);
+  }, [active, style, mode, colors]);
+
+  // Measure tool: crosshair cursor, no double-click zoom, no summit markers, redraw geometry.
+  useEffect(() => {
+    const container = containerRef.current;
+    const map = mapRef.current;
+    if (container) container.classList.toggle('is-measuring', measureActive);
+    if (map) {
+      if (measureActive) map.doubleClickZoom.disable();
+      else map.doubleClickZoom.enable();
+    }
+    apiRef.current?.refreshMeasure();
+    apiRef.current?.refreshSummits();
+  }, [measureActive]);
+
+  useEffect(() => {
+    apiRef.current?.refreshMeasure();
+  }, [measureMode, measurePoints]);
 
   // Pan or zoom when a place is chosen from search, the sidebar or a summit marker.
   useEffect(() => {
@@ -506,7 +641,7 @@ export function MapView({
   }, [place.lat, place.lon]);
 
   return (
-    <div className="map-view">
+    <div className={`map-view ${measureActive ? 'is-measuring' : ''}`}>
       <div
         ref={containerRef}
         className="map-view__canvas"

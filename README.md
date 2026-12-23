@@ -6,9 +6,12 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 
 - **2D map first**: pan and zoom freely over all of Bavaria, with official WMS map tiles
 - **3D toggle** when you want to tilt, spin and lift the land
-- **Surfaces**: Aerial photo (DOP20), LiDAR relief, historical maps and height colors
-- **Modes**: Explore, Relic hunting (close-up height colors, dense contours, elevation labels) and
-  Hiking (summit markers from OpenStreetMap)
+- **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps
+- **Height colours**: one colour ramp with contour lines and height labels, the same in every
+  mode, as a layer you can turn on or off over any surface (in 2D and in 3D)
+- **Modes**: Explore, Relic hunting (LiDAR relief with height colours, close zoom) and Hiking
+  (summit markers from OpenStreetMap)
+- **Measure tool**: distance with climb, descent and height profile, or area and edge length
 - Heights from the official 1 m terrain model (DGM1)
 - Place search from OpenStreetMap (Photon)
 - Installable as an app (PWA). No account and no API key.
@@ -30,14 +33,16 @@ The static site goes to `dist/`.
 
 - The 2D map streams WMS tiles (EPSG:3857, 512 px) for the surface you pick and keeps them in the
   service worker cache, so panning back is instant.
-- Height colours on the 2D map fetch a height grid for the visible area and draw the coloured
-  relief locally: 65 × 65 in Explore (9 helper requests in one round, about 1.5 s) and 97 × 97 in
-  Relic hunting (19 requests, about 2 s), where the colours also let the official LiDAR hillshade
-  show through for fine detail.
+- Height colours on the 2D map fetch a 97 × 97 height grid for the visible area (19 helper
+  requests, about 2 s in one round) and draw the coloured relief locally, with the official LiDAR
+  hillshade showing through for fine detail. Finished overlays are cached as images per area, so
+  turning the colours back on is instant.
 - A pin height is a single 1-point helper request (about 1 s).
 - 3D loads only when you switch it on: heights use 19 batches of 500 points with 10 in flight (two
-  rounds, about 1.5 s), and only the image for the selected surface is fetched. Other surfaces are
-  fetched on demand when you switch to them.
+  rounds, about 1.5 s), and only the texture that is shown is built: the height colours get the
+  official relief image, and a base surface is built only when the colours are off. Other surfaces
+  are fetched on demand when you switch to them.
+- Measure profiles sample 32 points along the line in a single helper request.
 
 ## Put it online (Cloudflare)
 
@@ -59,7 +64,7 @@ The project stays well inside the Cloudflare Free plan:
 | Largest built file | under 2 MB | 25 MiB |
 | Pages builds per month | manual deploys only | 500 |
 | Height helper script | 2.9 KB | 64 MiB |
-| Height helper requests | 9 (Explore) or 19 (Relic) per height-colour area, 1 per pin, 19 per new 3D view | 100,000 per day |
+| Height helper requests | 19 per height-colour area, 1 per pin, 1 per measure line, 19 per new 3D view | 100,000 per day |
 
 Static file requests are free and unlimited. Height helper calls (Pages Functions and Workers)
 share the 100,000 requests per day limit. Cached views send none. That leaves room for about

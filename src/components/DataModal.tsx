@@ -61,10 +61,12 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
             <div>
               <h3>Geländerelief (DGM hillshade)</h3>
               <p>
-                Official high-resolution oblique hillshade derived from the LiDAR terrain model. In{' '}
-                <strong>LiDAR relief</strong> mode we tint it with our height colors so slopes,
-                earthworks and summits read at a glance. On the 2D map, <strong>Height colors</strong>{' '}
-                lays a colored relief with contour lines over this hillshade.
+                Official high-resolution oblique hillshade derived from the LiDAR terrain model.{' '}
+                <strong>LiDAR relief</strong> shows this hillshade as it is, in grey, so slopes,
+                earthworks and summits read at a glance. When <strong>Height colours</strong> is on,
+                the hillshade lies under the colours for depth. On the 2D map,{' '}
+                <strong>Height colours</strong> lays a coloured relief with contour lines over the
+                hillshade, and the switch turns it off to show the bare relief.
               </p>
             </div>
           </section>
@@ -134,7 +136,7 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
           <p>
             We change the official data in these ways: pictures and historical maps are compressed as
             JPEG, shown as map tiles and draped on 3D terrain, the relief image is tinted with height
-            colors, height colors and contour lines are added, areas outside Bavaria are marked as
+            colors, height colours and contour lines are added, areas outside Bavaria are marked as
             beige paper, and heights can be stretched for visibility.
           </p>
           <div className="license-links">

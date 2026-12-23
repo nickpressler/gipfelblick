@@ -1,5 +1,5 @@
 import type { HeightBox, OverlayInfo } from '../types';
-import { niceContourInterval, paletteAtT, relicAtT } from './palette';
+import { niceContourInterval, paletteAtT } from './palette';
 
 export interface OverlayBuild {
   canvas: HTMLCanvasElement;
@@ -7,18 +7,29 @@ export interface OverlayBuild {
 }
 
 const LUT_SIZE = 1024;
-function makeLut(fn: (t: number) => [number, number, number]): Uint8Array {
+const LUT = (() => {
   const lut = new Uint8Array(LUT_SIZE * 3);
   for (let i = 0; i < LUT_SIZE; i++) {
-    const [r, g, b] = fn(i / (LUT_SIZE - 1));
+    const [r, g, b] = paletteAtT(i / (LUT_SIZE - 1));
     lut[i * 3] = r;
     lut[i * 3 + 1] = g;
     lut[i * 3 + 2] = b;
   }
   return lut;
-}
-const LUT = makeLut(paletteAtT);
-const RELIC_LUT = makeLut(relicAtT);
+})();
+
+// Rendering constants. Every mode shares this one look, so the same height always gets
+// the same colour, shading and contour lines.
+const MAX_PX = 1024;
+const COLOR_ALPHA = 178;
+const LINE_ALPHA = 242;
+const PAPER: [number, number, number] = [228, 221, 207];
+const INK: [number, number, number] = [17, 26, 40];
+const SHADE_GAIN = 1.12;
+const SHADE_MIN = 0.62;
+const SHADE_MAX = 1.16;
+const MAJOR_ALPHA = 0.74;
+const MINOR_ALPHA = 0.46;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -26,111 +37,146 @@ function clamp(v: number, lo: number, hi: number): number {
 
 /** Catmull-Rom interpolation: smooth curves through the height samples (no blocky cells). */
 function catmull(p0: number, p1: number, p2: number, p3: number, t: number): number {
-  const a = -0.5 * p0 + 1.5 * p1 - 1.5 * p2 + 0.5 * p3;
-  const b = p0 - 2.5 * p1 + 2 * p2 - 0.5 * p3;
-  const c = -0.5 * p0 + 0.5 * p2;
-  return ((a * t + b) * t + c) * t + p1;
+  const a = -p0 + 3 * p1 - 3 * p2 + p3;
+  const b = 2 * p0 - 5 * p1 + 4 * p2 - p3;
+  const c = -p0 + p2;
+  return p1 + 0.5 * t * (c + t * (b + t * a));
 }
 
 /**
  * Turn a height grid for the visible map bounds into a coloured relief image with
- * hillshade and contour lines. Relic hunting uses a vivid multi-hue ramp, denser
- * contours with elevation numbers, and a semi-transparent fill so the official
- * LiDAR hillshade underneath shows fine earthworks, walls and old roads.
+ * hillshade and contour lines. The fill is translucent so the surface beneath (LiDAR
+ * relief, aerial photo or old map) stays visible, and contour lines sit above it.
  */
-export function buildHeightOverlay(box: HeightBox, relic: boolean): OverlayBuild {
+export function buildHeightOverlay(box: HeightBox): OverlayBuild {
   const { n, grid, validMask, bounds, min, max } = box;
   const midLat = ((bounds.south + bounds.north) / 2) * (Math.PI / 180);
   const widthM = (bounds.east - bounds.west) * 111320 * Math.cos(midLat);
   const heightM = (bounds.north - bounds.south) * 110574;
-  const maxPx = relic ? 960 : 800;
   const aspect = widthM / Math.max(heightM, 1);
   let w: number;
   let h: number;
   if (aspect >= 1) {
-    w = maxPx;
-    h = Math.max(64, Math.round(maxPx / aspect));
+    w = MAX_PX;
+    h = Math.max(64, Math.round(MAX_PX / aspect));
   } else {
-    h = maxPx;
-    w = Math.max(64, Math.round(maxPx * aspect));
+    h = MAX_PX;
+    w = Math.max(64, Math.round(MAX_PX * aspect));
   }
 
-  // Smooth resample of the height grid to canvas pixels.
+  // Separable Catmull-Rom resample. The horizontal pass runs once per source row and is
+  // shared by every output row that uses it, so each output pixel needs one curve
+  // evaluation instead of sixteen.
+  const last = n - 1;
+  const invW = last / Math.max(w - 1, 1);
+  const invH = last / Math.max(h - 1, 1);
+  const colC0 = new Int32Array(w);
+  const colC1 = new Int32Array(w);
+  const colC2 = new Int32Array(w);
+  const colC3 = new Int32Array(w);
+  const colFx = new Float32Array(w);
+  for (let px = 0; px < w; px++) {
+    const u = px * invW;
+    const c1 = u >= last ? last : Math.floor(u);
+    const fx = u - c1;
+    colC1[px] = c1;
+    colFx[px] = fx;
+    colC0[px] = c1 > 0 ? c1 - 1 : 0;
+    colC2[px] = c1 < last ? c1 + 1 : last;
+    colC3[px] = c1 + 2 <= last ? c1 + 2 : last;
+  }
+  const rowFields: Array<Float32Array | undefined> = new Array(n);
+  const rowMasks: Array<Float32Array | undefined> = new Array(n);
+  const getRowField = (r: number): Float32Array => {
+    let row = rowFields[r];
+    if (row) return row;
+    row = new Float32Array(w);
+    const off = r * n;
+    for (let px = 0; px < w; px++) {
+      row[px] = catmull(
+        grid[off + colC0[px]],
+        grid[off + colC1[px]],
+        grid[off + colC2[px]],
+        grid[off + colC3[px]],
+        colFx[px],
+      );
+    }
+    rowFields[r] = row;
+    return row;
+  };
+  const getRowMask = (r: number): Float32Array => {
+    let row = rowMasks[r];
+    if (row) return row;
+    row = new Float32Array(w);
+    const off = r * n;
+    for (let px = 0; px < w; px++) {
+      const a = validMask[off + colC1[px]];
+      const b = validMask[off + colC2[px]];
+      row[px] = a + (b - a) * colFx[px];
+    }
+    rowMasks[r] = row;
+    return row;
+  };
+
   const field = new Float32Array(w * h);
   const valid = new Uint8Array(w * h);
-  const last = n - 1;
-  const invW = 1 / Math.max(w - 1, 1);
-  const invH = 1 / Math.max(h - 1, 1);
   for (let py = 0; py < h; py++) {
-    const v = py * invH * last;
-    const r1 = Math.min(last, Math.floor(v));
+    const v = py * invH;
+    const r1 = v >= last ? last : Math.floor(v);
     const fy = v - r1;
-    const r0 = Math.max(0, r1 - 1);
-    const r2 = Math.min(last, r1 + 1);
-    const r3 = Math.min(last, r1 + 2);
-    const o0 = r0 * n;
-    const o1 = r1 * n;
-    const o2 = r2 * n;
-    const o3 = r3 * n;
+    const r0 = r1 > 0 ? r1 - 1 : 0;
+    const r2 = r1 < last ? r1 + 1 : last;
+    const r3 = r1 + 2 <= last ? r1 + 2 : last;
+    const f0 = getRowField(r0);
+    const f1 = getRowField(r1);
+    const f2 = getRowField(r2);
+    const f3 = getRowField(r3);
+    const m1 = getRowMask(r1);
+    const m2 = getRowMask(r2);
+    const out = py * w;
     for (let px = 0; px < w; px++) {
-      const u = px * invW * last;
-      const c1 = Math.min(last, Math.floor(u));
-      const fx = u - c1;
-      const c0 = Math.max(0, c1 - 1);
-      const c2 = Math.min(last, c1 + 1);
-      const c3 = Math.min(last, c1 + 2);
-      const i0 = catmull(grid[o0 + c0], grid[o0 + c1], grid[o0 + c2], grid[o0 + c3], fx);
-      const i1 = catmull(grid[o1 + c0], grid[o1 + c1], grid[o1 + c2], grid[o1 + c3], fx);
-      const i2 = catmull(grid[o2 + c0], grid[o2 + c1], grid[o2 + c2], grid[o2 + c3], fx);
-      const i3 = catmull(grid[o3 + c0], grid[o3 + c1], grid[o3 + c2], grid[o3 + c3], fx);
-      const o = py * w + px;
-      field[o] = clamp(catmull(i0, i1, i2, i3, fy), min, max);
-
-      const m00 = validMask[o1 + c1];
-      const m01 = validMask[o1 + c2];
-      const m10 = validMask[o2 + c1];
-      const m11 = validMask[o2 + c2];
-      const top = m00 + (m01 - m00) * fx;
-      const bottom = m10 + (m11 - m10) * fx;
-      valid[o] = top + (bottom - top) * fy >= 0.5 ? 1 : 0;
+      const o = out + px;
+      field[o] = clamp(catmull(f0[px], f1[px], f2[px], f3[px], fy), min, max);
+      valid[o] = m1[px] + (m2[px] - m1[px]) * fy >= 0.5 ? 1 : 0;
     }
   }
 
   const range = Math.max(max - min, 0.5);
-  const lut = relic ? RELIC_LUT : LUT;
+  const invRange = 1 / range;
   const dx = widthM / Math.max(w - 1, 1);
   const dy = heightM / Math.max(h - 1, 1);
-  // Relic hunting draws about twice as many contour lines as the normal colour view.
-  const interval = niceContourInterval(range * (relic ? 0.55 : 1));
-  const shadeGain = relic ? 1.4 : 1.05;
-  const colorAlpha = relic ? 180 : 255;
+  const inv2dx = 1 / (2 * dx);
+  const inv2dy = 1 / (2 * dy);
+  const interval = niceContourInterval(range);
   const data = new Uint8ClampedArray(w * h * 4);
+  const lutScale = LUT_SIZE - 1;
 
-  // 1. Height colours with a directional (north-west light) hillshade.
+  // 1. Height colours with a soft north-west hillshade.
   for (let py = 0; py < h; py++) {
     const row = py * w;
+    const innerRow = py > 0 && py < h - 1;
     for (let px = 0; px < w; px++) {
       const idx = row + px;
       const o = idx * 4;
       if (!valid[idx]) {
-        data[o] = 222;
-        data[o + 1] = 214;
-        data[o + 2] = 197;
+        data[o] = PAPER[0];
+        data[o + 1] = PAPER[1];
+        data[o + 2] = PAPER[2];
         data[o + 3] = 255;
         continue;
       }
-      const t = clamp((field[idx] - min) / range, 0, 1);
-      const l = Math.round(t * (LUT_SIZE - 1)) * 3;
-      let r = lut[l];
-      let g = lut[l + 1];
-      let b = lut[l + 2];
-      if (px > 0 && px < w - 1 && py > 0 && py < h - 1) {
-        const dzdx = (field[idx + 1] - field[idx - 1]) / (2 * dx);
-        const dzds = (field[idx + w] - field[idx - w]) / (2 * dy);
+      const t = clamp((field[idx] - min) * invRange, 0, 1);
+      const l = ((t * lutScale) | 0) * 3;
+      let r = LUT[l];
+      let g = LUT[l + 1];
+      let b = LUT[l + 2];
+      if (innerRow && px > 0 && px < w - 1) {
+        const dzdx = (field[idx + 1] - field[idx - 1]) * inv2dx;
+        const dzds = (field[idx + w] - field[idx - w]) * inv2dy;
         const norm = Math.sqrt(1 + dzdx * dzdx + dzds * dzds);
         // Flat ground has dot = 0.63; slopes facing north-west are brighter.
         const dot = (0.55 * (dzdx + dzds) + 0.63) / norm;
-        const shade = clamp(1 + shadeGain * ((dot - 0.63) / 0.63) * 1.15, 0.42, 1.28);
+        const shade = clamp(1 + SHADE_GAIN * ((dot - 0.63) / 0.63) * 1.15, SHADE_MIN, SHADE_MAX);
         r *= shade;
         g *= shade;
         b *= shade;
@@ -138,16 +184,11 @@ export function buildHeightOverlay(box: HeightBox, relic: boolean): OverlayBuild
       data[o] = r;
       data[o + 1] = g;
       data[o + 2] = b;
-      data[o + 3] = colorAlpha;
+      data[o + 3] = COLOR_ALPHA;
     }
   }
 
   // 2. Contour lines from the local slope (about 1 px wide, every fifth line stronger).
-  const inkR = relic ? 18 : 16;
-  const inkG = relic ? 22 : 40;
-  const inkB = relic ? 40 : 32;
-  const majorAlpha = relic ? 0.8 : 0.52;
-  const minorAlpha = relic ? 0.55 : 0.32;
   for (let py = 1; py < h - 1; py++) {
     const row = py * w;
     for (let px = 1; px < w - 1; px++) {
@@ -156,21 +197,21 @@ export function buildHeightOverlay(box: HeightBox, relic: boolean): OverlayBuild
       const hgt = field[idx];
       const gx = (field[idx + 1] - field[idx - 1]) * 0.5;
       const gy = (field[idx + w] - field[idx - w]) * 0.5;
-      const grad = Math.hypot(gx, gy);
+      const grad = Math.sqrt(gx * gx + gy * gy);
       if (grad < 1e-4) continue;
       const level = Math.round(hgt / interval);
       const pxDist = Math.abs(hgt - level * interval) / grad;
       if (pxDist > 1.25) continue;
       const major = ((level % 5) + 5) % 5 === 0;
-      const width = major ? (relic ? 1.5 : 1.2) : relic ? 0.9 : 0.75;
-      const alpha = clamp(1 - pxDist / width, 0, 1) * (major ? majorAlpha : minorAlpha);
+      const width = major ? 1.45 : 0.95;
+      const alpha = clamp(1 - pxDist / width, 0, 1) * (major ? MAJOR_ALPHA : MINOR_ALPHA);
       if (alpha <= 0.004) continue;
       const o = idx * 4;
-      data[o] = Math.round(data[o] + (inkR - data[o]) * alpha);
-      data[o + 1] = Math.round(data[o + 1] + (inkG - data[o + 1]) * alpha);
-      data[o + 2] = Math.round(data[o + 2] + (inkB - data[o + 2]) * alpha);
-      // Lines stay crisp above the translucent colour fill in relic mode.
-      if (relic) data[o + 3] = Math.max(data[o + 3], 238);
+      data[o] = Math.round(data[o] + (INK[0] - data[o]) * alpha);
+      data[o + 1] = Math.round(data[o + 1] + (INK[1] - data[o + 1]) * alpha);
+      data[o + 2] = Math.round(data[o + 2] + (INK[2] - data[o + 2]) * alpha);
+      // Lines stay crisp above the translucent colour fill.
+      if (data[o + 3] < LINE_ALPHA) data[o + 3] = LINE_ALPHA;
     }
   }
 
@@ -238,5 +279,5 @@ export function buildHeightOverlay(box: HeightBox, relic: boolean): OverlayBuild
   }
   ctx.restore();
 
-  return { canvas, info: { min, max, interval, relic } };
+  return { canvas, info: { min, max, interval } };
 }

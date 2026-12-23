@@ -15,7 +15,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         <p className="modal-lede">
           Gipfelblick opens as an official map of Bavaria that you can drag and zoom like any other
           map. Switch <strong>3D</strong> on when you want to tilt, spin and lift the land. Aerial
-          photos, LiDAR relief, old survey maps and height colors lie on top of the same ground.
+          photos, LiDAR relief and old survey maps lie on top of the same ground, and the height
+          colours can be switched on or off over any of them.
         </p>
 
         <ol className="help-steps">
@@ -36,10 +37,10 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <div>
               <h3>Choose a mode</h3>
               <p>
-                <strong>Explore</strong> is the everyday map. <strong>Relic hunting</strong> zooms in
-                close and paints the land in strong height colors with fine contour lines, so old
-                roads, walls and buildings stand out. <strong>Hiking</strong> shows an aerial photo
-                with summit markers.
+                <strong>Explore</strong> is the everyday map. <strong>Relic hunting</strong> opens
+                the LiDAR relief with the height colours on and zooms in close, so old roads, walls
+                and buildings stand out. <strong>Hiking</strong> shows an aerial photo with summit
+                markers. The height colours use the same colours in every mode.
               </p>
             </div>
           </li>
@@ -51,6 +52,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
                 <strong>3D</strong> to lift the land under the pin, then drag to spin it, scroll to
                 zoom and tap the ground to read more heights. Press <strong>Map</strong> to go back.
+                Use <strong>Measure</strong> on the map to click a line or a shape and read its
+                distance, climb, height profile or area.
               </p>
             </div>
           </li>
@@ -64,16 +67,16 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <p>
                 Switch on <strong>Hiking</strong> to see summit markers across Bavaria. Tap a summit
                 to jump to it. <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
-                <strong>Height colors</strong> show the ups and downs of the climb.
+                <strong>Height colours</strong> show the ups and downs of the climb.
               </p>
             </article>
             <article className="use-tile">
               <h3>Relic hunting</h3>
               <p>
-                Switch on <strong>Relic hunting</strong> and zoom in. Height colors with dense
-                contours and a strong hillshade reveal small earthworks, old trackways and building
-                platforms. Compare <strong>LiDAR relief</strong> and <strong>Historical map</strong>{' '}
-                to tell what is old.
+                Switch on <strong>Relic hunting</strong> and zoom in. The LiDAR relief with height
+                colours, contour lines and height labels reveals small earthworks, old trackways and
+                building platforms. Switch the colours off to see the bare relief, or compare with
+                the <strong>Historical map</strong> to tell what is old.
               </p>
             </article>
             <article className="use-tile">
@@ -83,6 +86,16 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 and <strong>LiDAR relief</strong>, then open <strong>Historical map</strong> for the
                 19th-century survey. Always ask the landowner and follow local rules before you dig
                 or detect.
+              </p>
+            </article>
+            <article className="use-tile">
+              <h3>Measure</h3>
+              <p>
+                Press <strong>Measure</strong> and click the map to add points. In{' '}
+                <strong>Distance</strong> mode you get the length, the climb and descent, and a
+                height profile from official heights. In <strong>Area</strong> mode a closed shape
+                shows its size and edge length. <strong>Undo</strong>, <strong>Clear</strong> or{' '}
+                <strong>Esc</strong> take points away.
               </p>
             </article>
           </div>
@@ -103,12 +116,12 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <h3>What am I looking at?</h3>
             <p>
               <strong>Aerial photo</strong> shows official DOP20 pictures.{' '}
-              <strong>LiDAR relief</strong> shows the official hillshade of the terrain model, tinted
-              by height. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
+              <strong>LiDAR relief</strong> shows the official hillshade of the terrain model in
+              grey. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
               1817–1841 when zoomed out, and the detailed Uraufnahme parcel maps from 1808–1864 when
-              zoomed in close. <strong>Height colors</strong> stretches a low to high color ramp
-              across the heights in view and adds contour lines — lines that join points of equal
-              height.
+              zoomed in close. <strong>Height colours</strong> is a layer that can be switched on or
+              off over any surface, in 2D and in 3D. It stretches one colour ramp across the heights
+              in view and adds contour lines — lines that join points of equal height.
             </p>
           </section>
 
@@ -136,7 +149,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <p>
             <kbd>←</kbd> <kbd>→</kbd> turn · <kbd>↑</kbd> <kbd>↓</kbd> tilt · <kbd>+</kbd>{' '}
             <kbd>−</kbd> zoom · <kbd>Enter</kbd> read the center · <kbd>Space</kbd> spin ·{' '}
-            <kbd>0</kbd> reset · <kbd>Esc</kbd> clear pin
+            <kbd>0</kbd> reset · <kbd>Esc</kbd> clear pin or close Measure
           </p>
         </div>
 

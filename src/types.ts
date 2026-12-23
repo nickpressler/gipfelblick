@@ -22,7 +22,10 @@ export interface Place {
   source?: PlaceSource;
 }
 
-export type SurfaceStyle = 'aerial' | 'lidar' | 'historic' | 'heights';
+/** A base map or 3D surface. Height colours are a separate on/off layer, not a surface. */
+export type SurfaceStyle = 'aerial' | 'lidar' | 'historic';
+/** Everything that can be draped over the 3D land: a base surface or the coloured height relief. */
+export type TerrainSurface = SurfaceStyle | 'heights';
 export type AreaPreset = 'wide' | 'balanced' | 'close';
 export type ExagPreset = 'natural' | 'clear' | 'bold';
 export type AppMode = 'explore' | 'relic' | 'hiking';
@@ -37,7 +40,7 @@ export const MODE_META: Record<AppMode, { label: string; short: string; blurb: s
   relic: {
     label: 'Relic hunting',
     short: 'Relic',
-    blurb: 'Close-up height colours and fine contours for earthworks, old roads and buildings.',
+    blurb: 'Close-up LiDAR relief with height colours and contours for earthworks, old roads and buildings.',
   },
   hiking: {
     label: 'Hiking',
@@ -88,7 +91,12 @@ export const STYLE_META: Record<SurfaceStyle, { label: string; short: string; bl
   aerial: { label: 'Aerial photo', short: 'Aerial', blurb: 'Official 20 cm photos' },
   lidar: { label: 'LiDAR relief', short: 'LiDAR', blurb: 'Slopes and earthworks' },
   historic: { label: 'Historical map', short: 'Historic', blurb: 'Old survey maps, 1808–1864' },
-  heights: { label: 'Height colors', short: 'Colors', blurb: 'Color scale and contour lines' },
+};
+
+export const COLORS_META = {
+  label: 'Height colours',
+  short: 'Colours',
+  blurb: 'Colour scale and contour lines, the same in every mode',
 };
 
 export interface UTM {
@@ -129,7 +137,7 @@ export interface TerrainTextures {
   aerial?: HTMLCanvasElement;
   lidar?: HTMLCanvasElement;
   historic?: HTMLCanvasElement;
-  heights: HTMLCanvasElement;
+  heights?: HTMLCanvasElement;
 }
 
 export interface TerrainPayload {
@@ -142,7 +150,7 @@ export interface TerrainPayload {
   hasRelief: boolean;
   hasHistoric: boolean;
   /** Surfaces whose image service failed for this view, so we do not retry in a loop. */
-  surfaceFailed?: Partial<Record<SurfaceStyle, boolean>>;
+  surfaceFailed?: Partial<Record<TerrainSurface, boolean>>;
 }
 
 /** A rectangular height grid in WGS84 bounds, used for coloured relief on the 2D map. */
@@ -162,7 +170,6 @@ export interface OverlayInfo {
   min: number;
   max: number;
   interval: number;
-  relic: boolean;
 }
 
 export interface ProbeInfo {

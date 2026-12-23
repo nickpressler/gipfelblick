@@ -10,6 +10,7 @@ import type {
   ProbeInfo,
   SurfaceStyle,
   TerrainPayload,
+  TerrainSurface,
   ToastData,
   ToastTone,
   ViewKind,
@@ -20,10 +21,17 @@ import {
   DataServiceError,
   OutsideBavariaError,
   ensureSurface,
+  fetchHeightsAt,
   fetchPointHeight,
   loadTerrain,
 } from './lib/api';
 import { placeFetchKey } from './lib/format';
+import {
+  sampleAlongPath,
+  type MeasureMode,
+  type MeasurePoint,
+  type MeasureProfile,
+} from './lib/measure';
 import { isInBavariaBBox } from './lib/geo';
 import { reverseGeocode } from './lib/placeSearch';
 import { summitToPlace, type Summit } from './lib/summits';
@@ -38,15 +46,20 @@ import { InstallModal } from './components/InstallModal';
 import { LibraryModal } from './components/LibraryModal';
 import { SettingsModal } from './components/SettingsModal';
 
-const STYLE_VALUES: SurfaceStyle[] = ['aerial', 'lidar', 'historic', 'heights'];
+const STYLE_VALUES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
 /** Zoom the Relic hunting mode flies to: close enough to see earthworks on the map. */
 const RELIC_ZOOM = 16;
+/** The most points a measure line or polygon can have. */
+const MAX_MEASURE_POINTS = 80;
+/** Number of official heights sampled along a measure line for the climb and profile. */
+const PROFILE_SAMPLES = 32;
 const AREA_VALUES: AreaPreset[] = ['wide', 'balanced', 'close'];
 const EXAG_VALUES: ExagPreset[] = ['natural', 'clear', 'bold'];
 
 interface InitialState {
   place: Place;
   style: SurfaceStyle;
+  colors: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   mode: AppMode;
@@ -62,6 +75,14 @@ function readEnum<T extends string>(storageKey: string, allowed: readonly T[], f
     // Storage can be blocked in private windows; defaults still work.
   }
   return fallback;
+}
+
+function readRaw(storageKey: string): string | null {
+  try {
+    return window.localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
 }
 
 function readParamEnum<T extends string>(params: URLSearchParams, key: string, allowed: readonly T[]): T | null {
@@ -127,9 +148,25 @@ function getInitialState(): InitialState {
 
   const mode = readParamEnum(params, 'mode', APP_MODES) ?? readEnum('gb_mode', APP_MODES, 'explore');
   const view3d = params.get('view') === '3d';
-  const style =
-    readParamEnum(params, 'style', STYLE_VALUES) ??
-    (mode === 'relic' ? 'heights' : readEnum('gb_style', STYLE_VALUES, 'aerial'));
+  // The base surface and the height colour layer are separate. Links and saved settings from
+  // older versions used style=heights for the colour look: read that as LiDAR relief + colours.
+  const rawStyle = params.get('style') ?? readRaw('gb_style');
+  let style: SurfaceStyle;
+  if (rawStyle === 'heights') style = 'lidar';
+  else if (rawStyle && (STYLE_VALUES as readonly string[]).includes(rawStyle)) style = rawStyle as SurfaceStyle;
+  else style = mode === 'relic' ? 'lidar' : 'aerial';
+
+  const colorParam = params.get('colors');
+  const storedColors = readRaw('gb_colors');
+  let colors: boolean;
+  if (colorParam === '1') colors = true;
+  else if (colorParam === '0') colors = false;
+  else if (rawStyle === 'heights') colors = true;
+  else if (params.get('mode') === 'relic') colors = true;
+  else if (storedColors === '1') colors = true;
+  else if (storedColors === '0') colors = false;
+  else colors = mode === 'relic';
+
   const area = readParamEnum(params, 'area', AREA_VALUES) ?? readEnum('gb_area', AREA_VALUES, 'balanced');
   const exag = readParamEnum(params, 'relief', EXAG_VALUES) ?? readEnum('gb_exag', EXAG_VALUES, 'clear');
 
@@ -146,12 +183,13 @@ function getInitialState(): InitialState {
     initialView = { fitBavaria: true, lon: 11.35, lat: 48.85, zoom: 6.9 };
   }
 
-  return { place, style, area, exag, mode, view3d, initialView };
+  return { place, style, colors, area, exag, mode, view3d, initialView };
 }
 
 function buildUrl(
   place: Place,
   style: SurfaceStyle,
+  colors: boolean,
   area: AreaPreset,
   exag: ExagPreset,
   mode: AppMode,
@@ -168,6 +206,7 @@ function buildUrl(
     params.set('r', (place.region || 'Bavaria').slice(0, 80));
   }
   params.set('style', style);
+  params.set('colors', colors ? '1' : '0');
   params.set('area', area);
   params.set('relief', exag);
   if (mode !== 'explore') params.set('mode', mode);
@@ -175,7 +214,7 @@ function buildUrl(
   return `${window.location.pathname}?${params.toString()}`;
 }
 
-const SURFACE_LABEL: Record<Exclude<SurfaceStyle, 'heights'>, string> = {
+const SURFACE_LABEL: Record<SurfaceStyle, string> = {
   aerial: 'aerial photo',
   lidar: 'LiDAR relief image',
   historic: 'historical map',
@@ -192,6 +231,7 @@ export function App() {
 
   const [place, setPlace] = useState<Place>(initial.place);
   const [style, setStyle] = useState<SurfaceStyle>(initial.style);
+  const [colors, setColors] = useState(initial.colors);
   const [area, setArea] = useState<AreaPreset>(initial.area);
   const [exag, setExag] = useState<ExagPreset>(initial.exag);
   const [mode, setMode] = useState<AppMode>(initial.mode);
@@ -216,6 +256,12 @@ export function App() {
   const [pinRetry, setPinRetry] = useState(0);
   const [overlayInfo, setOverlayInfo] = useState<OverlayInfo | null>(null);
   const [overlayLoading, setOverlayLoading] = useState(false);
+
+  const [measureOpen, setMeasureOpen] = useState(false);
+  const [measureMode, setMeasureMode] = useState<MeasureMode>('distance');
+  const [measurePoints, setMeasurePoints] = useState<MeasurePoint[]>([]);
+  const [measureProfile, setMeasureProfile] = useState<MeasureProfile | null>(null);
+  const [measureProfileLoading, setMeasureProfileLoading] = useState(false);
 
   const [locating, setLocating] = useState(false);
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
@@ -248,6 +294,9 @@ export function App() {
   styleRef.current = style;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const effectiveRef = useRef<TerrainSurface>('aerial');
+  effectiveRef.current = colors ? 'heights' : style;
+  const effective: TerrainSurface = colors ? 'heights' : style;
   const overlayErrorAtRef = useRef(0);
 
   const currentKey = placeFetchKey(place, area);
@@ -319,7 +368,7 @@ export function App() {
     setStatus('loading');
     setErrorMessage(null);
 
-    loadTerrain(requestedPlace, area, styleRef.current, controller.signal)
+    loadTerrain(requestedPlace, area, effectiveRef.current, controller.signal)
       .then((payload) => {
         if (seq !== requestSeq.current || controller.signal.aborted) return;
         setTerrain(payload);
@@ -358,46 +407,46 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view3d, place.lat, place.lon, place.offsetE, place.offsetN, area, retryNonce, showToast]);
 
-  // Fetch an image surface on demand when it is not in the loaded 3D terrain yet.
+  // Fetch the surface (or the height colours) on demand when the loaded 3D terrain lacks it.
   useEffect(() => {
     if (!view3d || !fresh || !terrain) {
       setSurfaceLoading(false);
       return;
     }
-    if (style === 'heights' || terrain.textures[style]) {
+    if (terrain.textures[effective]) {
       setSurfaceLoading(false);
       return;
     }
-    if (terrain.surfaceFailed?.[style]) {
-      const label = SURFACE_LABEL[style];
-      setStyle('heights');
-      showToast(`The ${label} is unavailable right now, so height colors are shown instead.`, 'info');
+    if (effective !== 'heights' && terrain.surfaceFailed?.[effective]) {
+      setColors(true);
+      showToast(`The ${SURFACE_LABEL[effective]} is unavailable right now, so height colours are shown instead.`, 'info');
       return;
     }
     const controller = new AbortController();
     setSurfaceLoading(true);
-    ensureSurface(terrain, style, controller.signal)
+    const fail = () => {
+      setSurfaceLoading(false);
+      if (effective === 'heights') return;
+      setColors(true);
+      showToast(`The ${SURFACE_LABEL[effective]} is unavailable right now, so height colours are shown instead.`, 'info');
+    };
+    ensureSurface(terrain, effective, controller.signal)
       .then((ok) => {
         if (controller.signal.aborted) return;
-        setSurfaceLoading(false);
         if (ok) {
+          setSurfaceLoading(false);
           setTextureRev((value) => value + 1);
         } else {
-          const label = SURFACE_LABEL[style];
-          setStyle('heights');
-          showToast(`The ${label} is unavailable right now, so height colors are shown instead.`, 'info');
+          fail();
         }
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        setSurfaceLoading(false);
-        const label = SURFACE_LABEL[style];
-        setStyle('heights');
-        showToast(`The ${label} is unavailable right now, so height colors are shown instead.`, 'info');
+        fail();
       });
     return () => controller.abort();
-  }, [view3d, fresh, terrain, style, textureRev, showToast]);
+  }, [view3d, fresh, terrain, effective, textureRev, showToast]);
 
   // Clear any height reading when the view changes.
   useEffect(() => {
@@ -408,12 +457,13 @@ export function App() {
   useEffect(() => {
     const shareable = place.source === 'geolocation' ? lastStablePlaceRef.current : place;
     try {
-      window.history.replaceState(null, '', buildUrl(shareable, style, area, exag, mode, view3d));
+      window.history.replaceState(null, '', buildUrl(shareable, style, colors, area, exag, mode, view3d));
     } catch {
       // History updates can fail in sandboxed frames; the app still works.
     }
     try {
       window.localStorage.setItem('gb_style', style);
+      window.localStorage.setItem('gb_colors', colors ? '1' : '0');
       window.localStorage.setItem('gb_area', area);
       window.localStorage.setItem('gb_exag', exag);
       window.localStorage.setItem('gb_mode', mode);
@@ -421,7 +471,7 @@ export function App() {
     } catch {
       // Ignore blocked storage.
     }
-  }, [place, style, area, exag, mode, view3d]);
+  }, [place, style, colors, area, exag, mode, view3d]);
 
   // Escape clears a height reading when it has focus outside the 3D view.
   useEffect(() => {
@@ -579,26 +629,74 @@ export function App() {
     setStyle(next);
   }, []);
 
+  const handleColorsChange = useCallback((next: boolean) => {
+    setColors(next);
+  }, []);
+
   const handleModeChange = useCallback(
     (next: AppMode) => {
+      const wasRelic = modeRef.current === 'relic';
       setMode(next);
       if (next === 'relic') {
-        setStyle('heights');
+        // Relic hunting always starts on the LiDAR relief with the height colours on.
+        setStyle('lidar');
+        setColors(true);
         flySeq.current += 1;
         setFlyRequest({ zoom: RELIC_ZOOM, token: flySeq.current });
-        showToast('Relic hunting on: zoom close to spot old roads, walls and buildings.', 'info');
-      } else if (next === 'hiking') {
-        if (styleRef.current === 'heights') setStyle('aerial');
+        showToast('Relic hunting on: LiDAR relief with height colours. Zoom close to spot old roads, walls and buildings.', 'info');
+        return;
+      }
+      if (wasRelic) {
+        // Leaving relic hunting turns the height colours off and returns to aerial photos.
+        setColors(false);
+        if (styleRef.current === 'lidar') setStyle('aerial');
+      }
+      if (next === 'hiking') {
         showToast('Hiking mode on: tap a summit marker to jump to it.', 'info');
-      } else if (styleRef.current === 'heights') {
-        setStyle('aerial');
       }
     },
     [showToast],
   );
 
+  const closeMeasure = useCallback(() => {
+    setMeasureOpen(false);
+    setMeasurePoints([]);
+    setMeasureProfile(null);
+    setMeasureProfileLoading(false);
+  }, []);
+
+  const handleMeasureToggle = useCallback(() => {
+    setProbe(null);
+    setMeasureOpen((open) => {
+      if (open) {
+        setMeasurePoints([]);
+        setMeasureProfile(null);
+        setMeasureProfileLoading(false);
+      }
+      return !open;
+    });
+  }, []);
+
+  const handleMeasurePoint = useCallback((lat: number, lon: number) => {
+    setMeasurePoints((prev) => (prev.length >= MAX_MEASURE_POINTS ? prev : [...prev, { lat, lon }]));
+  }, []);
+
+  const handleMeasureMode = useCallback((mode: MeasureMode) => {
+    setMeasureMode(mode);
+  }, []);
+
+  const handleMeasureUndo = useCallback(() => {
+    setMeasurePoints((prev) => prev.slice(0, -1));
+  }, []);
+
+  const handleMeasureClear = useCallback(() => {
+    setMeasurePoints([]);
+    setMeasureProfile(null);
+  }, []);
+
   const handleViewChange = useCallback((next: ViewKind) => {
     if (next === '3d') {
+      closeMeasure();
       setView3d(true);
       return;
     }
@@ -606,7 +704,52 @@ export function App() {
     setProbe(null);
     setErrorMessage(null);
     setStatus('ready');
-  }, []);
+  }, [closeMeasure]);
+
+  // Official heights along the measure line: climb, descent and the height profile.
+  const measureSeq = useRef(0);
+  useEffect(() => {
+    if (!measureOpen || measureMode !== 'distance' || measurePoints.length < 2) {
+      measureSeq.current += 1;
+      setMeasureProfile(null);
+      setMeasureProfileLoading(false);
+      return;
+    }
+    const seq = ++measureSeq.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const samples = sampleAlongPath(measurePoints, PROFILE_SAMPLES);
+      setMeasureProfileLoading(true);
+      fetchHeightsAt(samples, controller.signal)
+        .then((values) => {
+          if (controller.signal.aborted || seq !== measureSeq.current) return;
+          setMeasureProfile({ values, points: samples });
+          setMeasureProfileLoading(false);
+        })
+        .catch((err: unknown) => {
+          if (controller.signal.aborted || seq !== measureSeq.current) return;
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setMeasureProfile(null);
+          setMeasureProfileLoading(false);
+        });
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [measureOpen, measureMode, measurePoints]);
+
+  // Escape closes the measure tool.
+  useEffect(() => {
+    if (!measureOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (helpOpen || dataOpen || installOpen || libraryOpen || settingsOpen) return;
+      closeMeasure();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [measureOpen, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, closeMeasure]);
 
   const handleOverlayInfo = useCallback((info: OverlayInfo | null) => {
     setOverlayInfo(info);
@@ -709,6 +852,7 @@ export function App() {
         status={status}
         errorMessage={errorMessage}
         style={style}
+        colors={colors}
         area={area}
         exag={exag}
         spin={spin}
@@ -725,7 +869,13 @@ export function App() {
         overlayLoading={overlayLoading}
         flyRequest={flyRequest}
         initialView={initial.initialView}
+        measureOpen={measureOpen}
+        measureMode={measureMode}
+        measurePoints={measurePoints}
+        measureProfile={measureProfile}
+        measureProfileLoading={measureProfileLoading}
         onStyle={handleStyleChange}
+        onColors={handleColorsChange}
         onArea={handleAreaChange}
         onExag={handleExagChange}
         onSpin={setSpin}
@@ -747,6 +897,12 @@ export function App() {
         onOverlayInfo={handleOverlayInfo}
         onOverlayLoading={handleOverlayLoading}
         onOverlayError={handleOverlayError}
+        onToggleMeasure={handleMeasureToggle}
+        onMeasurePoint={handleMeasurePoint}
+        onMeasureMode={handleMeasureMode}
+        onMeasureUndo={handleMeasureUndo}
+        onMeasureClear={handleMeasureClear}
+        onMeasureClose={closeMeasure}
       />
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
@@ -771,12 +927,14 @@ export function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         style={style}
+        colors={colors}
         area={area}
         exag={exag}
         spin={spin}
         is3d={view3d}
         mode={mode}
         onStyle={handleStyleChange}
+        onColors={handleColorsChange}
         onArea={handleAreaChange}
         onExag={handleExagChange}
         onSpin={setSpin}

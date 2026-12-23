@@ -9,7 +9,7 @@ import {
   type RefObject,
 } from 'react';
 import { CircleAlert } from 'lucide-react';
-import type { ProbeInfo, SurfaceStyle, TerrainPayload } from '../types';
+import type { ProbeInfo, TerrainPayload, TerrainSurface } from '../types';
 import { TerrainScene } from '../lib/threeScene';
 
 export interface TerrainCanvasHandle {
@@ -18,7 +18,7 @@ export interface TerrainCanvasHandle {
 
 interface TerrainCanvasProps {
   terrain: TerrainPayload | null;
-  style: SurfaceStyle;
+  style: TerrainSurface;
   /** Bumped when a surface texture was added to the loaded terrain. */
   textureRev: number;
   exaggeration: number;
