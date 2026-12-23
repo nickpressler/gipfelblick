@@ -60,6 +60,9 @@ export function ViewSettings({
   onSpin,
   onReset,
 }: ViewSettingsProps) {
+  // In 3D the height colours own the land texture, so a surface can only change while they are off.
+  const surfacesLocked = is3d && colors;
+
   return (
     <div className="view-settings">
       <section className="vs-section" aria-label="Surface">
@@ -74,6 +77,12 @@ export function ViewSettings({
                 type="button"
                 className={`surface-btn ${selected ? 'is-selected' : ''}`}
                 aria-pressed={selected}
+                disabled={surfacesLocked}
+                title={
+                  surfacesLocked
+                    ? `${meta.label} — turn Height colours off to change the 3D surface`
+                    : `${meta.label} — ${meta.blurb}`
+                }
                 onClick={() => onStyle(item)}
               >
                 <span className="surface-btn__icon">
@@ -88,6 +97,9 @@ export function ViewSettings({
             );
           })}
         </div>
+        {surfacesLocked && (
+          <p className="vs-note">Height colours are on. Switch them off to pick another 3D surface.</p>
+        )}
       </section>
 
       <section className="vs-section" aria-label="Height colours">
@@ -112,8 +124,8 @@ export function ViewSettings({
           </span>
         </button>
         <p className="vs-note">
-          The same colours in every mode. Works over any surface; LiDAR relief shows the finest detail
-          underneath.
+          The same colours in every mode. On the 2D map they work over any surface; in 3D they use
+          the LiDAR hillshade underneath.
         </p>
       </section>
 

@@ -316,7 +316,7 @@ export function MapView({
       const north = Math.min(DATA_NORTH, bounds.getNorth());
       if (!(east - west > 0.0006 && north - south > 0.0006)) return;
 
-      const key = `${west.toFixed(4)}|${south.toFixed(4)}|${east.toFixed(4)}|${north.toFixed(4)}`;
+      const key = `${west.toFixed(6)}|${south.toFixed(6)}|${east.toFixed(6)}|${north.toFixed(6)}`;
       const seq = ++overlaySeqRef.current;
       overlayAbortRef.current?.abort();
 

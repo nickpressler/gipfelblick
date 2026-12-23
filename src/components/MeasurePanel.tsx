@@ -1,6 +1,7 @@
 import { Ruler, Trash2, Undo2, X } from 'lucide-react';
 import { paletteAtT } from '../lib/palette';
 import {
+  MAX_MEASURE_POINTS,
   climbStats,
   formatArea,
   formatDistance,
@@ -126,7 +127,9 @@ export function MeasurePanel({
   const stats = mode === 'distance' && profile ? climbStats(profile.values) : null;
 
   let hint = 'Tap the map to add the first point.';
-  if (mode === 'distance') {
+  if (count >= MAX_MEASURE_POINTS) {
+    hint = 'This is the most points a line can hold. Use Undo or Clear to change it.';
+  } else if (mode === 'distance') {
     if (count === 1) hint = 'Tap the map to add the next point.';
     else if (count >= 2) hint = 'Tap the map to continue the line.';
   } else if (count === 1) {

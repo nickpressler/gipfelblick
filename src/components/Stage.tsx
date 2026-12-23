@@ -269,6 +269,8 @@ export function Stage({
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
+  // In 3D the height colours own the land texture, so a surface can only change while they are off.
+  const surfacesLocked = view3d && colors;
   const colorsButton = (extraClass: string) => (
     <button
       type="button"
@@ -509,7 +511,12 @@ export function Stage({
                 className={`quick-style__btn ${selected ? 'is-selected' : ''}`}
                 aria-pressed={selected}
                 aria-label={meta.label}
-                title={`${meta.label} — ${meta.blurb}`}
+                title={
+                  surfacesLocked
+                    ? `${meta.label} — turn Height colours off to change the 3D surface`
+                    : `${meta.label} — ${meta.blurb}`
+                }
+                disabled={surfacesLocked}
                 onClick={() => onStyle(item)}
               >
                 <StyleGlyph style={item} size={17} />

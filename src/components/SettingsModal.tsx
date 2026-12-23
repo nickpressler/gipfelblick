@@ -44,8 +44,9 @@ export function SettingsModal({
         <p className="modal-eyebrow">Make it yours</p>
         <h2 className="modal-title modal-title--small">View settings</h2>
         <p className="modal-lede modal-lede--small">
-          Choose what the land looks like. Turn the height colours on or off over any surface. When 3D is
-          on, you can also set how much of it you see and how strongly its heights stand out.
+          Choose what the land looks like. Turn the height colours on or off over any surface on the map,
+          and on the 3D land. When 3D is on, you can also set how much of it you see and how strongly
+          its heights stand out.
         </p>
         <ViewSettings
           style={style}

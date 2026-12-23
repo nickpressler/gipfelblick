@@ -141,14 +141,10 @@ export interface TerrainTextures {
 }
 
 export interface TerrainPayload {
-  key: string;
   placeKey: string;
   area: AreaPreset;
   heights: HeightGridData;
   textures: TerrainTextures;
-  hasAerial: boolean;
-  hasRelief: boolean;
-  hasHistoric: boolean;
   /** Surfaces whose image service failed for this view, so we do not retry in a loop. */
   surfaceFailed?: Partial<Record<TerrainSurface, boolean>>;
 }
@@ -162,8 +158,6 @@ export interface HeightBox {
   min: number;
   max: number;
   bounds: { west: number; south: number; east: number; north: number };
-  contourInterval: number;
-  fetchedAt: number;
 }
 
 export interface OverlayInfo {

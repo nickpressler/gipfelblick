@@ -435,7 +435,7 @@ async function fetchHeightGrid(
   };
 }
 
-/** A 65×65 height grid for the visible map bounds, for the coloured relief overlay. */
+/** A 97×97 height grid for the visible map bounds, for the height colour overlay. */
 export async function fetchHeightGridForBounds(
   bounds: HeightBox['bounds'],
   n: number,
@@ -488,8 +488,6 @@ export async function fetchHeightGridForBounds(
     min,
     max,
     bounds,
-    contourInterval: niceContourInterval(Math.max(max - min, 0.5)),
-    fetchedAt: Date.now(),
   };
 }
 
@@ -578,25 +576,19 @@ async function fetchTerrain(
   // Build only the texture that is shown now; other surfaces are built when they are picked.
   const textures: TerrainTextures = {};
   const surfaceFailed: Partial<Record<TerrainSurface, boolean>> = {};
-  let hasAerial = false;
-  let hasRelief = false;
-  let hasHistoric = false;
 
   if (dop) {
     textures.aerial = buildAerialTexture(heights, dop);
-    hasAerial = true;
   } else if (surface === 'aerial') {
     surfaceFailed.aerial = true;
   }
   if (relief) {
-    hasRelief = true;
     if (surface === 'lidar') textures.lidar = buildLidarTexture(heights, relief);
   } else if (surface === 'lidar') {
     surfaceFailed.lidar = true;
   }
   if (historic) {
     textures.historic = buildHistoricTexture(heights, historic);
-    hasHistoric = true;
   } else if (surface === 'historic') {
     surfaceFailed.historic = true;
   }
@@ -610,14 +602,10 @@ async function fetchTerrain(
   historic?.close();
 
   return {
-    key: '',
     placeKey: placeIdentity(place),
     area,
     heights,
     textures,
-    hasAerial,
-    hasRelief,
-    hasHistoric,
     surfaceFailed,
   };
 }
@@ -638,7 +626,6 @@ export async function loadTerrain(
   }
 
   const payload = await fetchTerrain(place, area, surface, signal);
-  payload.key = key;
   terrainCache.set(key, payload);
   while (terrainCache.size > MAX_CACHE) {
     const oldestKey = terrainCache.keys().next().value as string | undefined;
@@ -678,10 +665,7 @@ export async function ensureSurface(
       return false;
     }
     terrain.textures.heights = buildHeightsTexture(heights, bitmap ?? null);
-    if (bitmap) {
-      terrain.hasRelief = true;
-      bitmap.close();
-    }
+    bitmap?.close();
     return true;
   }
 
@@ -697,14 +681,10 @@ export async function ensureSurface(
 
   if (surface === 'aerial') {
     terrain.textures.aerial = buildAerialTexture(heights, bitmap);
-    terrain.hasAerial = true;
   } else if (surface === 'lidar') {
-    const lidar = buildLidarTexture(heights, bitmap);
-    if (lidar) terrain.textures.lidar = lidar;
-    terrain.hasRelief = true;
+    terrain.textures.lidar = buildLidarTexture(heights, bitmap);
   } else {
     terrain.textures.historic = buildHistoricTexture(heights, bitmap);
-    terrain.hasHistoric = true;
   }
   bitmap.close();
   return !!terrain.textures[surface];

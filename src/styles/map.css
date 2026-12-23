@@ -739,6 +739,17 @@
   outline-offset: 1px;
 }
 
+.surface-btn:disabled,
+.quick-style__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.surface-btn:disabled:hover,
+.quick-style__btn:disabled:hover {
+  background: transparent;
+}
+
 /* ——— Measure tool ——— */
 
 .map-view.is-measuring .maplibregl-canvas-container,

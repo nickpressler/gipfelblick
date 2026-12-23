@@ -16,7 +16,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           Gipfelblick opens as an official map of Bavaria that you can drag and zoom like any other
           map. Switch <strong>3D</strong> on when you want to tilt, spin and lift the land. Aerial
           photos, LiDAR relief and old survey maps lie on top of the same ground, and the height
-          colours can be switched on or off over any of them.
+          colours can be switched on or off over any of them on the map, or on the 3D land.
         </p>
 
         <ol className="help-steps">
@@ -120,8 +120,10 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               grey. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
               1817–1841 when zoomed out, and the detailed Uraufnahme parcel maps from 1808–1864 when
               zoomed in close. <strong>Height colours</strong> is a layer that can be switched on or
-              off over any surface, in 2D and in 3D. It stretches one colour ramp across the heights
-              in view and adds contour lines — lines that join points of equal height.
+              off over any surface on the 2D map, and on the 3D land. It stretches one colour ramp
+              across the heights in view and adds contour lines — lines that join points of equal
+              height. In 3D, turn the colours off to pick another surface, because the colours cover
+              the land there.
             </p>
           </section>
 

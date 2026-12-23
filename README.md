@@ -8,7 +8,8 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 - **3D toggle** when you want to tilt, spin and lift the land
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps
 - **Height colours**: one colour ramp with contour lines and height labels, the same in every
-  mode, as a layer you can turn on or off over any surface (in 2D and in 3D)
+  mode, as a layer you can turn on or off over any surface on the 2D map, and on the 3D land
+  (there the LiDAR hillshade adds depth; turn the colours off to pick another 3D surface)
 - **Modes**: Explore, Relic hunting (LiDAR relief with height colours, close zoom) and Hiking
   (summit markers from OpenStreetMap)
 - **Measure tool**: distance with climb, descent and height profile, or area and edge length

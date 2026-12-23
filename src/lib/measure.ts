@@ -2,6 +2,9 @@ import { haversineKm } from './geo';
 
 export type MeasureMode = 'distance' | 'area';
 
+/** The most points a measure line or polygon can hold. */
+export const MAX_MEASURE_POINTS = 80;
+
 export interface MeasurePoint {
   lat: number;
   lon: number;
@@ -10,8 +13,6 @@ export interface MeasurePoint {
 export interface MeasureProfile {
   /** Official heights in meters along the path, from start to end. null where no official height exists. */
   values: Array<number | null>;
-  /** Evenly spaced sample points that belong to the values. */
-  points: MeasurePoint[];
 }
 
 /** Length of the path in meters. Set closed to include the edge from the last point back to the first. */

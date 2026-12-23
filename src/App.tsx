@@ -27,6 +27,7 @@ import {
 } from './lib/api';
 import { placeFetchKey } from './lib/format';
 import {
+  MAX_MEASURE_POINTS,
   sampleAlongPath,
   type MeasureMode,
   type MeasurePoint,
@@ -49,8 +50,6 @@ import { SettingsModal } from './components/SettingsModal';
 const STYLE_VALUES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
 /** Zoom the Relic hunting mode flies to: close enough to see earthworks on the map. */
 const RELIC_ZOOM = 16;
-/** The most points a measure line or polygon can have. */
-const MAX_MEASURE_POINTS = 80;
 /** Number of official heights sampled along a measure line for the climb and profile. */
 const PROFILE_SAMPLES = 32;
 const AREA_VALUES: AreaPreset[] = ['wide', 'balanced', 'close'];
@@ -150,9 +149,13 @@ function getInitialState(): InitialState {
   const view3d = params.get('view') === '3d';
   // The base surface and the height colour layer are separate. Links and saved settings from
   // older versions used style=heights for the colour look: read that as LiDAR relief + colours.
-  const rawStyle = params.get('style') ?? readRaw('gb_style');
+  const styleParam = params.get('style');
+  const rawStyle = styleParam ?? readRaw('gb_style');
   let style: SurfaceStyle;
   if (rawStyle === 'heights') style = 'lidar';
+  // A Relic hunting link opens the Relic hunting look (LiDAR relief + colours) unless the
+  // link names a surface itself.
+  else if (styleParam == null && params.get('mode') === 'relic') style = 'lidar';
   else if (rawStyle && (STYLE_VALUES as readonly string[]).includes(rawStyle)) style = rawStyle as SurfaceStyle;
   else style = mode === 'relic' ? 'lidar' : 'aerial';
 
@@ -294,9 +297,9 @@ export function App() {
   styleRef.current = style;
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const effectiveRef = useRef<TerrainSurface>('aerial');
-  effectiveRef.current = colors ? 'heights' : style;
   const effective: TerrainSurface = colors ? 'heights' : style;
+  const effectiveRef = useRef<TerrainSurface>(effective);
+  effectiveRef.current = effective;
   const overlayErrorAtRef = useRef(0);
 
   const currentKey = placeFetchKey(place, area);
@@ -723,7 +726,7 @@ export function App() {
       fetchHeightsAt(samples, controller.signal)
         .then((values) => {
           if (controller.signal.aborted || seq !== measureSeq.current) return;
-          setMeasureProfile({ values, points: samples });
+          setMeasureProfile({ values });
           setMeasureProfileLoading(false);
         })
         .catch((err: unknown) => {
@@ -764,7 +767,10 @@ export function App() {
     const now = Date.now();
     if (now - overlayErrorAtRef.current < 12000) return;
     overlayErrorAtRef.current = now;
-    showToast('Height colours could not load for this view. LiDAR relief is still shown.', 'info');
+    showToast(
+      `Height colours could not load for this view. The ${SURFACE_LABEL[styleRef.current]} is still shown without them.`,
+      'info',
+    );
   }, [showToast]);
 
   const handleAreaChange = useCallback((next: AreaPreset) => {
