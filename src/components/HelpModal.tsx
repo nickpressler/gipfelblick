@@ -11,11 +11,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
       <ModalClose onClose={onClose} />
       <div className="modal-scroll">
         <p className="modal-eyebrow">How it works</p>
-        <h2 className="modal-title">Bavaria in 3D, made simple.</h2>
+        <h2 className="modal-title">Bavaria on a map, and in 3D.</h2>
         <p className="modal-lede">
-          Gipfelblick turns official laser-scan measurements into a piece of land you can turn, zoom
-          and explore. You can lay aerial photos, LiDAR relief and old survey maps over the same 3D
-          ground.
+          Gipfelblick opens as an official map of Bavaria that you can drag and zoom like any other
+          map. Switch <strong>3D</strong> on when you want to tilt, spin and lift the land. Aerial
+          photos, LiDAR relief, old survey maps and height colors lie on top of the same ground.
         </p>
 
         <ol className="help-steps">
@@ -24,28 +24,33 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <div>
               <h3>Pick a place</h3>
               <p>
-                Search for a town, mountain or lake, tap a suggestion, or choose any spot on the map.
-                &ldquo;Near me&rdquo; asks your device for its location once and does not save it.
+                Search for a town, mountain or lake, tap a suggestion, or click anywhere on the map.
+                Use the <strong>+</strong> and <strong>−</strong> buttons or your mouse wheel to zoom
+                right in, and drag to move across the whole state. &ldquo;Near me&rdquo; asks your
+                device for its location once and does not save it.
               </p>
             </div>
           </li>
           <li>
             <span className="step-num">2</span>
             <div>
-              <h3>Look around</h3>
+              <h3>Choose a mode</h3>
               <p>
-                Drag to spin the land. Pinch or scroll to zoom. Use the <strong>View</strong> button
-                to change the area, the surface, or how strongly heights stand out.
+                <strong>Explore</strong> is the everyday map. <strong>Relic hunting</strong> zooms in
+                close and paints the land in strong height colors with fine contour lines, so old
+                roads, walls and buildings stand out. <strong>Hiking</strong> shows an aerial photo
+                with summit markers.
               </p>
             </div>
           </li>
           <li>
             <span className="step-num">3</span>
             <div>
-              <h3>Tap the ground</h3>
+              <h3>Read heights and go 3D</h3>
               <p>
-                Click or tap anywhere on the 3D land to read its official height in meters above sea
-                level. A small pin marks the spot. Tap the × on its label to remove it.
+                Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
+                <strong>3D</strong> to lift the land under the pin, then drag to spin it, scroll to
+                zoom and tap the ground to read more heights. Press <strong>Map</strong> to go back.
               </p>
             </div>
           </li>
@@ -57,23 +62,25 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Hiking</h3>
               <p>
-                See the climb before you go. <strong>Height colors</strong> show the ups and downs of
-                the land, and <strong>Aerial photo</strong> shows paths, woods and open fields.
+                Switch on <strong>Hiking</strong> to see summit markers across Bavaria. Tap a summit
+                to jump to it. <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
+                <strong>Height colors</strong> show the ups and downs of the climb.
               </p>
             </article>
             <article className="use-tile">
               <h3>Relic hunting</h3>
               <p>
-                <strong>LiDAR relief</strong> shows small earthworks, old trackways and field edges
-                that are hard to see on the ground. Compare it with{' '}
-                <strong>Historical map</strong> to find where older paths and buildings stood.
+                Switch on <strong>Relic hunting</strong> and zoom in. Height colors with dense
+                contours and a strong hillshade reveal small earthworks, old trackways and building
+                platforms. Compare <strong>LiDAR relief</strong> and <strong>Historical map</strong>{' '}
+                to tell what is old.
               </p>
             </article>
             <article className="use-tile">
               <h3>Archaeology</h3>
               <p>
-                Look for mounds, ditches and abandoned field systems in{' '}
-                <strong>LiDAR relief</strong>, then open <strong>Historical map</strong> for the
+                Look for mounds, ditches and abandoned field systems in <strong>Relic hunting</strong>{' '}
+                and <strong>LiDAR relief</strong>, then open <strong>Historical map</strong> for the
                 19th-century survey. Always ask the landowner and follow local rules before you dig
                 or detect.
               </p>
@@ -95,37 +102,37 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <section className="info-tile">
             <h3>What am I looking at?</h3>
             <p>
-              <strong>Aerial photo</strong> puts an official DOP20 picture on the 3D land.{' '}
-              <strong>LiDAR relief</strong> uses the official hillshade of the terrain model, tinted by
-              height. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
-              1817–1841 in wider views, and the more detailed Uraufnahme parcel maps from 1808–1864 in
-              Close-up. <strong>Height colors</strong> stretches a low (deep green) to high (cream)
-              ramp across the heights in view and adds thin contour lines — lines that join points
-              of equal height.
+              <strong>Aerial photo</strong> shows official DOP20 pictures.{' '}
+              <strong>LiDAR relief</strong> shows the official hillshade of the terrain model, tinted
+              by height. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
+              1817–1841 when zoomed out, and the detailed Uraufnahme parcel maps from 1808–1864 when
+              zoomed in close. <strong>Height colors</strong> stretches a low to high color ramp
+              across the heights in view and adds contour lines — lines that join points of equal
+              height.
             </p>
           </section>
 
           <section className="info-tile">
-            <h3>True heights or stretched?</h3>
+            <h3>Summit markers</h3>
             <p>
-              <strong>Natural</strong> shows heights at true scale. <strong>Clear</strong> stretches
-              them ×1.6 and <strong>Bold</strong> ×2.5, so slopes are easier to see. The small note in
-              View settings always tells you which one is active.
+              In Hiking mode, triangles with names and heights mark summits from OpenStreetMap.
+              Higher summits are shown first when the view is wide, and more appear as you zoom in.
+              Heights in the official terrain may differ slightly from OpenStreetMap values.
             </p>
           </section>
 
           <section className="info-tile">
-            <h3>Beige areas</h3>
+            <h3>3D and true heights</h3>
             <p>
-              Official data stops at the state border. If a view reaches beyond Bavaria, those edges
-              are shown as warm beige paper. They are not part of the model and cannot be measured.
-              Old maps also leave some sheets empty: those spots stay lightly shaded.
+              In 3D, <strong>Natural</strong> shows heights at true scale. <strong>Clear</strong>{' '}
+              stretches them ×1.6 and <strong>Bold</strong> ×2.5, so slopes are easier to see. Beige
+              areas lie outside Bavaria, where the official data stops.
             </p>
           </section>
         </div>
 
         <div className="kbd-card">
-          <h3>On a keyboard</h3>
+          <h3>On a keyboard in 3D</h3>
           <p>
             <kbd>←</kbd> <kbd>→</kbd> turn · <kbd>↑</kbd> <kbd>↓</kbd> tilt · <kbd>+</kbd>{' '}
             <kbd>−</kbd> zoom · <kbd>Enter</kbd> read the center · <kbd>Space</kbd> spin ·{' '}

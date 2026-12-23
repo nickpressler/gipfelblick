@@ -1,4 +1,4 @@
-import type { AreaPreset, ExagPreset, SurfaceStyle } from '../types';
+import type { AppMode, AreaPreset, ExagPreset, SurfaceStyle } from '../types';
 import { Modal, ModalClose } from './Modal';
 import { ViewSettings } from './ViewSettings';
 
@@ -9,6 +9,8 @@ interface SettingsModalProps {
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
+  is3d: boolean;
+  mode: AppMode;
   onStyle(style: SurfaceStyle): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
@@ -23,6 +25,8 @@ export function SettingsModal({
   area,
   exag,
   spin,
+  is3d,
+  mode,
   onStyle,
   onArea,
   onExag,
@@ -36,14 +40,16 @@ export function SettingsModal({
         <p className="modal-eyebrow">Make it yours</p>
         <h2 className="modal-title modal-title--small">View settings</h2>
         <p className="modal-lede modal-lede--small">
-          Choose what the land looks like, how much of it you see, and how strongly its heights stand
-          out.
+          Choose what the land looks like. When 3D is on, you can also set how much of it you see
+          and how strongly its heights stand out.
         </p>
         <ViewSettings
           style={style}
           area={area}
           exag={exag}
           spin={spin}
+          is3d={is3d}
+          mode={mode}
           onStyle={onStyle}
           onArea={onArea}
           onExag={onExag}

@@ -1,16 +1,26 @@
 import type {
   AreaPreset,
   GeoBounds,
+  HeightBox,
   HeightGridData,
   Place,
+  SurfaceStyle,
   TerrainPayload,
+  TerrainTextures,
   UTM,
 } from '../types';
 import { AREA_HALF_METERS } from '../types';
 import { placeFetchKey, placeIdentity } from './format';
 import { lonLatToUtm32 } from './geo';
 import { niceContourInterval } from './palette';
-import { COMPACT_TEXTURES, TEXTURE_SIZE, buildTerrainTextures } from './terrainArt';
+import {
+  COMPACT_TEXTURES,
+  TEXTURE_SIZE,
+  buildAerialTexture,
+  buildHeightsTexture,
+  buildHistoricTexture,
+  buildLidarTexture,
+} from './terrainArt';
 
 const HEIGHT_API = 'https://geoservices.bayern.de/bvvapi/od/hoehen';
 // Same-origin helper (Vite dev/preview server, Cloudflare Pages Function, or any own host).
@@ -18,20 +28,21 @@ const HEIGHT_PROXY = '/api/elevation/list';
 // Public helper that ships with the online demo, so a plain static host also works.
 const HEIGHT_HOSTED_HELPER = 'https://gipfelblick-elevation.nick-pressler.workers.dev/api/elevation/list';
 const HEIGHT_HELPERS = [HEIGHT_PROXY, HEIGHT_HOSTED_HELPER];
-const WMS_DOP20 = 'https://geoservices.bayern.de/od/wms/dop/v1/dop20';
-const WMS_RELIEF = 'https://geoservices.bayern.de/od/wms/dgm/v1/relief';
-const WMS_HISTORIC = 'https://geoservices.bayern.de/od/wms/hist/v1/histkarten';
+export const WMS_DOP20 = 'https://geoservices.bayern.de/od/wms/dop/v1/dop20';
+export const WMS_RELIEF = 'https://geoservices.bayern.de/od/wms/dgm/v1/relief';
+export const WMS_HISTORIC = 'https://geoservices.bayern.de/od/wms/hist/v1/histkarten';
 
 export const GRID_N = 97;
-// The service documents 4,000 points, but large batches also time out under load.
-// Small batches, a few at a time, with a split-and-retry fallback are reliable.
-const BATCH_SIZE = 800;
-const BATCH_WORKERS = 4;
-const MIN_SPLIT_SIZE = 90;
+// Measured against the official service: 500-point batches with 10 in flight return
+// a full 97×97 3D grid in two rounds (~1.5 s) without upstream errors; 12 in flight
+// caused occasional fast 5xx answers.
+const BATCH_SIZE = 500;
+const BATCH_WORKERS = 10;
+const MIN_SPLIT_SIZE = 100;
 const MAX_SPLIT_DEPTH = 4;
 // The WMS images match TEXTURE_SIZE: 2048 px on tablets/desktops, 1536 px on phones.
 const WMS_SIZE = TEXTURE_SIZE;
-// Each payload holds several large textures now, so keep only a small memory cache.
+// Each payload holds several large textures, so keep only a small memory cache.
 const MAX_CACHE = COMPACT_TEXTURES ? 1 : 2;
 
 export class OutsideBavariaError extends Error {
@@ -49,6 +60,7 @@ export class DataServiceError extends Error {
 }
 
 const terrainCache = new Map<string, TerrainPayload>();
+const pointHeightCache = new Map<string, number | null>();
 // After the first batch tells us there is no working same-origin helper, do not ask again.
 let sameOriginHelperUsable: boolean | null = null;
 
@@ -220,7 +232,10 @@ async function postHeightBatch(
   return parseHeightData(data, coords.length);
 }
 
-/** Fetch one batch. Busy or timed-out batches are split in half and retried, then retried as-is. */
+/**
+ * Fetch one batch. A busy answer gets one quick retry of the same batch, then the batch is
+ * split in half (both halves in parallel) and retried, so a single upstream hiccup stays fast.
+ */
 async function fetchHeightChunk(
   coords: Array<[number, number]>,
   signal: AbortSignal | undefined,
@@ -230,16 +245,26 @@ async function fetchHeightChunk(
   if (outcome.ok) return outcome.values;
   if (!outcome.retryable) throw new DataServiceError(outcome.message);
 
+  // Most busy answers are brief upstream hiccups: try the same batch once more first.
+  if (depth === 0 || coords.length <= MIN_SPLIT_SIZE) {
+    await wait(140, signal);
+    const retry = await postHeightBatch(coords, signal);
+    if (retry.ok) return retry.values;
+    if (!retry.retryable) throw new DataServiceError(retry.message);
+  }
+
   if (coords.length > MIN_SPLIT_SIZE && depth < MAX_SPLIT_DEPTH) {
-    await wait(80 + depth * 140, signal);
+    if (depth > 0) await wait(80 + depth * 120, signal);
     const mid = Math.ceil(coords.length / 2);
-    const left = await fetchHeightChunk(coords.slice(0, mid), signal, depth + 1);
-    const right = await fetchHeightChunk(coords.slice(mid), signal, depth + 1);
+    const [left, right] = await Promise.all([
+      fetchHeightChunk(coords.slice(0, mid), signal, depth + 1),
+      fetchHeightChunk(coords.slice(mid), signal, depth + 1),
+    ]);
     return left.concat(right);
   }
 
   for (let attempt = 1; attempt <= 2; attempt++) {
-    await wait(350 * attempt + depth * 120, signal);
+    await wait(320 * attempt, signal);
     const retry = await postHeightBatch(coords, signal);
     if (retry.ok) return retry.values;
     if (!retry.retryable) throw new DataServiceError(retry.message);
@@ -410,6 +435,64 @@ async function fetchHeightGrid(
   };
 }
 
+/** A 65×65 height grid for the visible map bounds, for the coloured relief overlay. */
+export async function fetchHeightGridForBounds(
+  bounds: HeightBox['bounds'],
+  n: number,
+  signal?: AbortSignal,
+): Promise<HeightBox> {
+  const corners = [
+    lonLatToUtm32(bounds.west, bounds.south),
+    lonLatToUtm32(bounds.east, bounds.south),
+    lonLatToUtm32(bounds.west, bounds.north),
+    lonLatToUtm32(bounds.east, bounds.north),
+  ];
+  let minE = Infinity;
+  let maxE = -Infinity;
+  let minN = Infinity;
+  let maxN = -Infinity;
+  for (const c of corners) {
+    if (c.e < minE) minE = c.e;
+    if (c.e > maxE) maxE = c.e;
+    if (c.n < minN) minN = c.n;
+    if (c.n > maxN) maxN = c.n;
+  }
+  const total = n * n;
+  const coords: Array<[number, number]> = new Array(total);
+  for (let row = 0; row < n; row++) {
+    const northing = maxN - ((maxN - minN) * row) / (n - 1);
+    for (let col = 0; col < n; col++) {
+      const easting = minE + ((maxE - minE) * col) / (n - 1);
+      coords[row * n + col] = [Math.round(easting * 100) / 100, Math.round(northing * 100) / 100];
+    }
+  }
+
+  const values = await fetchHeightValues(coords, signal);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const v of values) {
+    if (v == null) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 0;
+  }
+  const { grid, validMask, validCount } = fillMissingCells(values, n);
+  return {
+    n,
+    grid,
+    validMask,
+    validCount,
+    min,
+    max,
+    bounds,
+    contourInterval: niceContourInterval(Math.max(max - min, 0.5)),
+    fetchedAt: Date.now(),
+  };
+}
+
 function buildWmsUrl(base: string, layer: string, bounds: GeoBounds): string {
   const params = new URLSearchParams({
     SERVICE: 'WMS',
@@ -447,7 +530,12 @@ async function fetchWmsBitmap(
   }
 }
 
-async function fetchTerrain(place: Place, area: AreaPreset, signal?: AbortSignal): Promise<TerrainPayload> {
+async function fetchTerrain(
+  place: Place,
+  area: AreaPreset,
+  style: SurfaceStyle,
+  signal?: AbortSignal,
+): Promise<TerrainPayload> {
   const pin = lonLatToUtm32(place.lon, place.lat);
   const half = AREA_HALF_METERS[area];
   const factor = half / 2000;
@@ -461,14 +549,23 @@ async function fetchTerrain(place: Place, area: AreaPreset, signal?: AbortSignal
     areaMeters: half * 2,
   };
 
-  // Images never reject; if one fails the terrain still loads with height colors.
-  const dopPromise = fetchWmsBitmap(WMS_DOP20, 'by_dop20c', bounds, signal);
-  const reliefPromise = fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal);
+  // Fetch only the image layers the selected surface needs; the other surfaces are
+  // fetched on demand when the user switches to them.
+  const heightPromise = fetchHeightGrid(pin, viewE, viewN, half, signal);
+  const dopPromise =
+    style === 'aerial' ? fetchWmsBitmap(WMS_DOP20, 'by_dop20c', bounds, signal) : Promise.resolve(null);
+  const reliefPromise =
+    style === 'lidar' || style === 'heights'
+      ? fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal)
+      : Promise.resolve(null);
   // Close-up views show the Uraufnahme parcel maps; wider views show the Positionsblätter.
   const historicLayer = area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
-  const historicPromise = fetchWmsBitmap(WMS_HISTORIC, historicLayer, bounds, signal);
+  const historicPromise =
+    style === 'historic'
+      ? fetchWmsBitmap(WMS_HISTORIC, historicLayer, bounds, signal)
+      : Promise.resolve(null);
 
-  const heights = await fetchHeightGrid(pin, viewE, viewN, half, signal);
+  const heights = await heightPromise;
   const [dop, relief, historic] = await Promise.all([dopPromise, reliefPromise, historicPromise]);
 
   if (signal?.aborted) {
@@ -478,10 +575,31 @@ async function fetchTerrain(place: Place, area: AreaPreset, signal?: AbortSignal
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  const hasAerial = !!dop;
-  const hasRelief = !!relief;
-  const hasHistoric = !!historic;
-  const textures = buildTerrainTextures(heights, dop, relief, historic);
+  const textures: TerrainTextures = { heights: buildHeightsTexture(heights, relief) };
+  const surfaceFailed: Partial<Record<SurfaceStyle, boolean>> = {};
+  let hasAerial = false;
+  let hasRelief = false;
+  let hasHistoric = false;
+
+  if (dop) {
+    textures.aerial = buildAerialTexture(heights, dop);
+    hasAerial = true;
+  } else if (style === 'aerial') {
+    surfaceFailed.aerial = true;
+  }
+  if (relief) {
+    hasRelief = true;
+    if (style === 'lidar') textures.lidar = buildLidarTexture(heights, relief);
+  } else if (style === 'lidar') {
+    surfaceFailed.lidar = true;
+  }
+  if (historic) {
+    textures.historic = buildHistoricTexture(heights, historic);
+    hasHistoric = true;
+  } else if (style === 'historic') {
+    surfaceFailed.historic = true;
+  }
+
   dop?.close();
   relief?.close();
   historic?.close();
@@ -495,13 +613,15 @@ async function fetchTerrain(place: Place, area: AreaPreset, signal?: AbortSignal
     hasAerial,
     hasRelief,
     hasHistoric,
+    surfaceFailed,
   };
 }
 
-/** Load official terrain heights and imagery. Results for recent views are cached in memory. */
+/** Load official terrain heights and the image for the selected surface. Results are cached. */
 export async function loadTerrain(
   place: Place,
   area: AreaPreset,
+  style: SurfaceStyle,
   signal?: AbortSignal,
 ): Promise<TerrainPayload> {
   const key = placeFetchKey(place, area);
@@ -512,7 +632,7 @@ export async function loadTerrain(
     return cached;
   }
 
-  const payload = await fetchTerrain(place, area, signal);
+  const payload = await fetchTerrain(place, area, style, signal);
   payload.key = key;
   terrainCache.set(key, payload);
   while (terrainCache.size > MAX_CACHE) {
@@ -521,6 +641,72 @@ export async function loadTerrain(
     terrainCache.delete(oldestKey);
   }
   return payload;
+}
+
+/**
+ * Fetch one image surface for a terrain that is already loaded.
+ * Returns false when the official service does not answer with an image.
+ */
+export async function ensureSurface(
+  terrain: TerrainPayload,
+  style: SurfaceStyle,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (style === 'heights' || terrain.textures[style]) return true;
+  if (terrain.surfaceFailed?.[style]) return false;
+
+  const { heights } = terrain;
+  let bitmap: ImageBitmap | null = null;
+  if (style === 'aerial') {
+    bitmap = await fetchWmsBitmap(WMS_DOP20, 'by_dop20c', heights.bounds, signal);
+  } else if (style === 'lidar') {
+    bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
+  } else if (style === 'historic') {
+    const layer = terrain.area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
+    bitmap = await fetchWmsBitmap(WMS_HISTORIC, layer, heights.bounds, signal);
+  }
+
+  if (!bitmap) {
+    if (signal?.aborted) return false;
+    terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [style]: true };
+    return false;
+  }
+  if (signal?.aborted) {
+    bitmap.close();
+    return false;
+  }
+
+  if (style === 'aerial') {
+    terrain.textures.aerial = buildAerialTexture(heights, bitmap);
+    terrain.hasAerial = true;
+  } else if (style === 'lidar') {
+    const lidar = buildLidarTexture(heights, bitmap);
+    if (lidar) terrain.textures.lidar = lidar;
+    terrain.hasRelief = true;
+    // Height colours get the hillshade once it is available.
+    terrain.textures.heights = buildHeightsTexture(heights, bitmap);
+  } else {
+    terrain.textures.historic = buildHistoricTexture(heights, bitmap);
+    terrain.hasHistoric = true;
+  }
+  bitmap.close();
+  return !!terrain.textures[style];
+}
+
+/** Read the official height at one spot (a single small helper request, about a second). */
+export async function fetchPointHeight(lat: number, lon: number, signal?: AbortSignal): Promise<number | null> {
+  const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
+  if (pointHeightCache.has(key)) return pointHeightCache.get(key) ?? null;
+  const utm = lonLatToUtm32(lon, lat);
+  const values = await fetchHeightChunk([[Math.round(utm.e * 100) / 100, Math.round(utm.n * 100) / 100]], signal);
+  const value = values[0] ?? null;
+  pointHeightCache.set(key, value);
+  while (pointHeightCache.size > 300) {
+    const first = pointHeightCache.keys().next().value as string | undefined;
+    if (first === undefined) break;
+    pointHeightCache.delete(first);
+  }
+  return value;
 }
 
 /** Exposed for a precise "does Bavaria cover this spot?" check when needed. */

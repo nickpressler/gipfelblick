@@ -80,6 +80,47 @@ export function relativeHeightGradient(steps = 8): string {
   return `linear-gradient(90deg, ${stops.join(', ')})`;
 }
 
+/** Vivid palette for the relic hunting view: small height changes get clearly different colours. */
+const RELIC_STOPS: Stop[] = [
+  { t: 0.0, rgb: [52, 72, 128] }, // deep blue
+  { t: 0.14, rgb: [44, 124, 158] }, // sea blue
+  { t: 0.3, rgb: [74, 162, 136] }, // teal green
+  { t: 0.44, rgb: [158, 190, 100] }, // yellow green
+  { t: 0.56, rgb: [238, 208, 92] }, // yellow
+  { t: 0.68, rgb: [232, 148, 72] }, // orange
+  { t: 0.8, rgb: [204, 88, 76] }, // red
+  { t: 0.9, rgb: [170, 74, 128] }, // magenta
+  { t: 1.0, rgb: [244, 234, 244] }, // pale lilac
+];
+
+export function relicAtT(t: number): [number, number, number] {
+  const x = clamp01(t);
+  for (let i = 1; i < RELIC_STOPS.length; i++) {
+    const prev = RELIC_STOPS[i - 1];
+    const next = RELIC_STOPS[i];
+    if (x <= next.t) {
+      const f = (x - prev.t) / (next.t - prev.t);
+      return [
+        Math.round(prev.rgb[0] + (next.rgb[0] - prev.rgb[0]) * f),
+        Math.round(prev.rgb[1] + (next.rgb[1] - prev.rgb[1]) * f),
+        Math.round(prev.rgb[2] + (next.rgb[2] - prev.rgb[2]) * f),
+      ];
+    }
+  }
+  return [...RELIC_STOPS[RELIC_STOPS.length - 1].rgb] as [number, number, number];
+}
+
+/** CSS gradient matching the relic hunting colours (used for the legend). */
+export function relicGradient(steps = 9): string {
+  const stops: string[] = [];
+  for (let i = 0; i < steps; i++) {
+    const f = i / (steps - 1);
+    const [r, g, b] = relicAtT(f);
+    stops.push(`rgb(${r}, ${g}, ${b}) ${(f * 100).toFixed(1)}%`);
+  }
+  return `linear-gradient(90deg, ${stops.join(', ')})`;
+}
+
 /** Pick a friendly contour interval so roughly 10–16 index lines cross the view. */
 export function niceContourInterval(rangeMeters: number): number {
   const range = Math.max(rangeMeters, 1);

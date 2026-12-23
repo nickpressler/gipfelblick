@@ -20,8 +20,8 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
         <h2 className="modal-title">Official data, openly shared.</h2>
         <p className="modal-lede">
           Every height, photo and old map in Gipfelblick comes live from the{' '}
-          <strong>Bayerische Vermessungsverwaltung</strong> (Bavarian Surveying Administration). No
-          account, key or payment is needed.
+          <strong>Bayerische Vermessungsverwaltung</strong> (Bavarian Surveying Administration).
+          Summit names and heights come from OpenStreetMap. No account, key or payment is needed.
         </p>
 
         <div className="source-list">
@@ -31,11 +31,12 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>DGM1 terrain model · 1 m grid</h3>
               <p>
                 Official ground heights from LiDAR laser scanning, loaded through the public{' '}
-                <strong>Höhendienst</strong> height service. Used for the 3D land, the range of
-                heights, and every height you tap. Values arrive in meters above sea level rounded
-                to 0.1 m; the app shows whole meters. The app asks for heights through its own small
-                helper at <strong>/api/elevation/list</strong> (or a public helper of the same
-                kind), so it also works on hosts that the official service does not allow.
+                <strong>Höhendienst</strong> height service. Used for the 3D land, the colored
+                height overlay on the 2D map, the range of heights, and the height at the pin.
+                Values arrive in meters above sea level rounded to 0.1 m; the app shows whole
+                meters. The app asks for heights through its own small helper at{' '}
+                <strong>/api/elevation/list</strong> (or a public helper of the same kind), so it
+                also works on hosts that the official service does not allow.
               </p>
               <a {...linkProps('https://geodatenonline.bayern.de/geodatenonline/seiten/dienste/rest_hoehe.html')}>
                 About the height service <ExternalLink size={12} aria-hidden="true" />
@@ -48,9 +49,9 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
             <div>
               <h3>DOP20 digital orthophoto</h3>
               <p>
-                Official aerial imagery of Bavaria from the public DOP20 web map service. Draped over
-                the 3D land in <strong>Aerial photo</strong> mode at high resolution: 2048 pixels
-                per view on tablets and desktops, 1536 on phones.
+                Official aerial imagery of Bavaria from the public DOP20 web map service. Shown on
+                the 2D map as 512-pixel map tiles and draped over the 3D land at high resolution:
+                2048 pixels per view on tablets and desktops, 1536 on phones.
               </p>
             </div>
           </section>
@@ -62,7 +63,8 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <p>
                 Official high-resolution oblique hillshade derived from the LiDAR terrain model. In{' '}
                 <strong>LiDAR relief</strong> mode we tint it with our height colors so slopes,
-                earthworks and summits read at a glance.
+                earthworks and summits read at a glance. On the 2D map, <strong>Height colors</strong>{' '}
+                lays a colored relief with contour lines over this hillshade.
               </p>
             </div>
           </section>
@@ -74,8 +76,8 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <p>
                 Official historical survey maps of Bavaria from the public{' '}
                 <strong>Historische Karten</strong> web map service. Wider views show the
-                Positionsblätter (1817–1841, 1:25,000). Close-up shows the Uraufnahme parcel maps
-                (1808–1864), with old buildings, paths and field boundaries.
+                Positionsblätter (1817–1841, 1:25,000). Zoomed-in and Close-up views show the
+                Uraufnahme parcel maps (1808–1864), with old buildings, paths and field boundaries.
               </p>
               <a {...linkProps('https://www.ldbv.bayern.de/produkte/dienste/ba_hilfe/funktionen/zeitreise.html')}>
                 About the historical maps <ExternalLink size={12} aria-hidden="true" />
@@ -106,6 +108,18 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               </p>
             </div>
           </section>
+
+          <section className="source-row">
+            <span className="source-tag">Summit markers</span>
+            <div>
+              <h3>OpenStreetMap summits (ODbL)</h3>
+              <p>
+                Hiking mode marks named summits in Bavaria with an elevation tag, taken from{' '}
+                <strong>OpenStreetMap</strong> and stored as a small list in the app. © OpenStreetMap
+                contributors, available under the Open Database License (ODbL).
+              </p>
+            </div>
+          </section>
         </div>
 
         <div className="license-card">
@@ -119,9 +133,9 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
           </p>
           <p>
             We change the official data in these ways: pictures and historical maps are compressed as
-            JPEG and draped on 3D terrain, the relief image is tinted with height colors, height
-            colors and contour lines are added, areas outside Bavaria are marked as beige paper, and
-            heights can be stretched for visibility.
+            JPEG, shown as map tiles and draped on 3D terrain, the relief image is tinted with height
+            colors, height colors and contour lines are added, areas outside Bavaria are marked as
+            beige paper, and heights can be stretched for visibility.
           </p>
           <div className="license-links">
             <a {...linkProps('https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html')}>

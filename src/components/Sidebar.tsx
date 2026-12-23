@@ -107,7 +107,7 @@ export function Sidebar({
           {tipOpen && mobileTab === 'places' && (
             <div className="mobile-tip">
               <MousePointerClick size={16} aria-hidden="true" />
-              <span>Drag the 3D land to spin it. Tap the ground to read a height.</span>
+              <span>Tap the map to read a height. Switch 3D on to tilt and spin the land.</span>
               <button type="button" onClick={() => setTipOpen(false)} aria-label="Hide tip">
                 <X size={14} aria-hidden="true" />
               </button>
@@ -190,7 +190,7 @@ export function Sidebar({
             </>
           ) : (
             <div className="mobile-map-panel">
-              <p className="map-help">Tap anywhere in Bavaria to lift that spot into 3D.</p>
+              <p className="map-help">Tap anywhere in Bavaria to move the pin there.</p>
               <LocatorMap place={place} variant="mobile" onPick={onMapPick} />
             </div>
           )}
@@ -225,8 +225,8 @@ export function Sidebar({
           Bavaria, <em>up close.</em>
         </h1>
         <p className="hero__lede">
-          Pick a place, spin the land in 3D, and read the ground&rsquo;s height — all from official
-          scans of Bavaria.
+          Pick a place, zoom across the map, switch 3D on when you like, and read the ground&rsquo;s
+          height — all from official scans of Bavaria.
         </p>
       </section>
 
@@ -285,7 +285,7 @@ export function Sidebar({
           <span>Official data: Bayerische Vermessungsverwaltung · CC BY 4.0 · Data changed</span>
         </button>
         <p className="credit-sub">
-          Independent viewer · Data: Bavarian Surveying Administration · Search: OpenStreetMap
+          Independent viewer · Data: Bavarian Surveying Administration · Search &amp; summits: OpenStreetMap
         </p>
       </footer>
     </aside>

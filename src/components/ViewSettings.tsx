@@ -8,7 +8,7 @@ import {
   ScanLine,
   ScrollText,
 } from 'lucide-react';
-import type { AreaPreset, ExagPreset, SurfaceStyle } from '../types';
+import type { AppMode, AreaPreset, ExagPreset, SurfaceStyle } from '../types';
 import {
   AREA_LABEL,
   AREA_SHORT,
@@ -26,6 +26,9 @@ interface ViewSettingsProps {
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
+  /** Area, height strength and spin only apply to the 3D view. */
+  is3d?: boolean;
+  mode?: AppMode;
   onStyle(style: SurfaceStyle): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
@@ -45,6 +48,8 @@ export function ViewSettings({
   area,
   exag,
   spin,
+  is3d = true,
+  mode = 'explore',
   onStyle,
   onArea,
   onExag,
@@ -81,6 +86,15 @@ export function ViewSettings({
         </div>
       </section>
 
+      {!is3d && (
+        <p className="vs-note vs-note--map">
+          {mode === 'relic'
+            ? 'Relic hunting: zoom close on the map to see old roads, walls and buildings in height colours, LiDAR relief and historical maps.'
+            : 'The 2D map follows your pan and zoom. Area size, height strength and spin apply when 3D is on.'}
+        </p>
+      )}
+
+      {is3d && (
       <section className="vs-section" role="group" aria-label="Area shown">
         <h3 className="vs-label">Area shown</h3>
         <div className="segmented">
@@ -99,7 +113,9 @@ export function ViewSettings({
         </div>
         <p className="vs-note">A {AREA_LABEL[area]} window of Bavaria.</p>
       </section>
+      )}
 
+      {is3d && (
       <section className="vs-section" role="group" aria-label="Height strength">
         <h3 className="vs-label">Height strength</h3>
         <div className="segmented">
@@ -122,7 +138,9 @@ export function ViewSettings({
             : `Heights are stretched ×${EXAGGERATION[exag]} so slopes are easier to see.`}
         </p>
       </section>
+      )}
 
+      {is3d && (
       <div className="vs-actions">
         <button type="button" className="vs-action" onClick={onReset}>
           <RotateCcw size={15} aria-hidden="true" />
@@ -138,6 +156,7 @@ export function ViewSettings({
           <span>{spin ? 'Pause spin' : 'Spin land'}</span>
         </button>
       </div>
+      )}
     </div>
   );
 }

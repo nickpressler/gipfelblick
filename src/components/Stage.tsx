@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Box,
   CircleAlert,
   CircleHelp,
   Database,
   Download,
   Info,
   LoaderCircle,
+  Map as MapIcon,
   Mountain,
   MousePointer2,
   RefreshCw,
@@ -15,11 +17,15 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AppMode,
   AreaPreset,
   ExagPreset,
+  OverlayInfo,
+  Place,
   ProbeInfo,
   SurfaceStyle,
   TerrainPayload,
+  ViewKind,
 } from '../types';
 import {
   AREA_LABEL,
@@ -28,23 +34,22 @@ import {
 } from '../types';
 import { CATEGORY_META, PLACES_BY_ID } from '../data/places';
 import { formatCoord, formatMeters } from '../lib/format';
-import { absoluteHeightGradient, relativeHeightGradient } from '../lib/palette';
+import { absoluteHeightGradient, relativeHeightGradient, relicGradient } from '../lib/palette';
+import type { Summit } from '../lib/summits';
 import { LogoMark } from './Logo';
+import { MapView, type FlyRequest, type InitialMapView } from './MapView';
+import { ModeSwitch } from './ModeSwitch';
 import { TerrainCanvas, type TerrainCanvasHandle } from './TerrainCanvas';
 import { StyleGlyph, ViewSettings } from './ViewSettings';
 
 const STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic', 'heights'];
 
+export type PinHeightStatus = 'loading' | 'ready' | 'none' | 'error';
+
 interface StageProps {
   isMobileUi: boolean;
   fullDock: boolean;
-  placeId: string;
-  placeName: string;
-  placeLocalName?: string;
-  placeCategory: keyof typeof CATEGORY_META;
-  placeRegion: string;
-  placeDescription: string;
-  placeKnownHeight?: number;
+  place: Place;
   terrain: TerrainPayload | null;
   fresh: boolean;
   status: 'loading' | 'ready' | 'error';
@@ -56,6 +61,16 @@ interface StageProps {
   probe: ProbeInfo | null;
   offline: boolean;
   resetSignal: number;
+  mode: AppMode;
+  view3d: boolean;
+  textureRev: number;
+  surfaceLoading: boolean;
+  pinHeight: number | null;
+  pinHeightStatus: PinHeightStatus;
+  overlayInfo: OverlayInfo | null;
+  overlayLoading: boolean;
+  flyRequest: FlyRequest | null;
+  initialView: InitialMapView;
   onStyle(style: SurfaceStyle): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
@@ -71,18 +86,19 @@ interface StageProps {
   onOpenData(): void;
   onInstall(): void;
   onRetry(): void;
+  onMode(mode: AppMode): void;
+  onView(view: ViewKind): void;
+  onMapPick(lat: number, lon: number): void;
+  onSummitPick(summit: Summit): void;
+  onOverlayInfo(info: OverlayInfo | null): void;
+  onOverlayLoading(loading: boolean): void;
+  onOverlayError(): void;
 }
 
 export function Stage({
   isMobileUi,
   fullDock,
-  placeId,
-  placeName,
-  placeLocalName,
-  placeCategory,
-  placeRegion,
-  placeDescription,
-  placeKnownHeight,
+  place,
   terrain,
   fresh,
   status,
@@ -94,6 +110,16 @@ export function Stage({
   probe,
   offline,
   resetSignal,
+  mode,
+  view3d,
+  textureRev,
+  surfaceLoading,
+  pinHeight,
+  pinHeightStatus,
+  overlayInfo,
+  overlayLoading,
+  flyRequest,
+  initialView,
   onStyle,
   onArea,
   onExag,
@@ -109,25 +135,41 @@ export function Stage({
   onOpenData,
   onInstall,
   onRetry,
+  onMode,
+  onView,
+  onMapPick,
+  onSummitPick,
+  onOverlayInfo,
+  onOverlayLoading,
+  onOverlayError,
 }: StageProps) {
   const canvasRef = useRef<TerrainCanvasHandle>(null);
   const probeTagRef = useRef<HTMLDivElement>(null);
   const [azimuth, setAzimuth] = useState(0);
 
-  const cachedPlace = PLACES_BY_ID[placeId];
-  const effectiveKnownHeight = placeKnownHeight ?? cachedPlace?.knownHeight;
+  const isMap = !view3d;
+  const cachedPlace = PLACES_BY_ID[place.id];
+  const effectiveKnownHeight = place.knownHeight ?? cachedPlace?.knownHeight;
 
   useEffect(() => {
     if (!probe) canvasRef.current?.clearProbe();
   }, [probe]);
 
-  const liveHeight = fresh && terrain ? (terrain.heights.pinHeight ?? terrain.heights.centerHeight) : null;
-  const shownHeight = liveHeight ?? effectiveKnownHeight ?? null;
-  const boundary = fresh && terrain ? terrain.heights.hasMissing : false;
-  const refreshing = status === 'loading' && !!terrain && !fresh;
-  const initialLoading = status === 'loading' && !terrain;
+  const liveHeight = view3d && fresh && terrain ? (terrain.heights.pinHeight ?? terrain.heights.centerHeight) : null;
+  const shownHeight = isMap
+    ? (pinHeight ?? effectiveKnownHeight ?? null)
+    : (liveHeight ?? effectiveKnownHeight ?? null);
+  const heightPending = isMap
+    ? pinHeightStatus === 'loading' && shownHeight == null
+    : status === 'loading' && shownHeight == null;
+  const boundary = view3d && fresh && terrain ? terrain.heights.hasMissing : false;
+  const refreshing = view3d && status === 'loading' && !!terrain && !fresh;
+  const initialLoading = view3d && status === 'loading' && !terrain;
+  const surfaceNotice = view3d && fresh && surfaceLoading && style !== 'heights' && !offline && !errorMessage;
+  const mapBusyNotice = isMap && overlayLoading && style === 'heights' && !offline;
   const showCompactControls = isMobileUi || !fullDock;
   const Heading = isMobileUi ? 'h1' : 'h2';
+  const overlayShown = isMap && style === 'heights' && overlayInfo != null;
 
   const heightChip = (
     <span className="meta-chip meta-chip--height">
@@ -137,6 +179,21 @@ export function Stage({
           <span>
             <strong>{formatMeters(shownHeight)}</strong> at pin
           </span>
+        </>
+      ) : heightPending ? (
+        <>
+          <LoaderCircle size={14} className="spin" aria-hidden="true" />
+          <span>Reading height…</span>
+        </>
+      ) : isMap && pinHeightStatus === 'none' ? (
+        <>
+          <Info size={14} aria-hidden="true" />
+          <span>No official height here</span>
+        </>
+      ) : isMap && pinHeightStatus === 'error' ? (
+        <>
+          <Mountain size={14} aria-hidden="true" />
+          <span>Height unavailable</span>
         </>
       ) : status === 'error' ? (
         <>
@@ -164,65 +221,87 @@ export function Stage({
 
   const canvasLabel =
     status === 'loading' && !terrain
-      ? `3D terrain viewer. Loading ${placeName}.`
-      : `3D terrain of ${placeName}, made from official Bavarian LiDAR heights. Drag or use arrow keys to turn, plus and minus to zoom, Enter reads the height at the center, and 0 resets the view. Tap the ground to read a height.`;
+      ? `3D terrain viewer. Loading ${place.name}.`
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Drag or use arrow keys to turn, plus and minus to zoom, Enter reads the height at the center, and 0 resets the view. Tap the ground to read a height.`;
 
-  const showStats = fresh && terrain != null;
+  const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
+
+  const surfaceName =
+    style === 'aerial' ? 'aerial photo' : style === 'lidar' ? 'LiDAR relief image' : 'historical map';
 
   return (
     <main
-      className={`stage ${isMobileUi ? 'stage--mobile' : ''} ${showCompactControls ? 'stage--compact' : ''} ${
-        status === 'error' ? 'is-error' : ''
-      }`}
-      aria-label="3D terrain viewer"
-      aria-busy={status === 'loading'}
+      className={`stage ${isMap ? 'stage--map' : 'stage--3d'} ${isMobileUi ? 'stage--mobile' : ''} ${
+        showCompactControls ? 'stage--compact' : ''
+      } ${status === 'error' && view3d ? 'is-error' : ''}`}
+      aria-label={isMap ? 'Map of Bavaria' : '3D terrain viewer'}
+      aria-busy={view3d && status === 'loading'}
     >
-      <div className="stage-sky" aria-hidden="true" />
+      {view3d && <div className="stage-sky" aria-hidden="true" />}
 
-      <div className="canvas-layer">
-        <TerrainCanvas
-          ref={canvasRef}
-          terrain={terrain}
+      <div className={`map-layer ${isMap ? '' : 'is-hidden'}`} aria-hidden={!isMap}>
+        <MapView
+          active={isMap}
+          place={place}
           style={style}
-          exaggeration={EXAGGERATION[exag]}
-          spin={spin}
-          reserveRightPx={!isMobileUi && fullDock ? 264 : 0}
-          resetSignal={resetSignal}
-          probeLabelRef={probeTagRef}
-          ariaLabel={canvasLabel}
-          onProbe={onProbe}
-          onOutsidePick={onOutsidePick}
-          onUserInteract={onUserInteract}
-          onAzimuth={setAzimuth}
-          onToggleSpin={onToggleSpin}
-          onRequestClearProbe={onRequestClearProbe}
-          onRequestReset={onResetView}
+          mode={mode}
+          initialView={initialView}
+          flyRequest={flyRequest}
+          onPick={onMapPick}
+          onSummitPick={onSummitPick}
+          onOverlayInfo={onOverlayInfo}
+          onOverlayLoading={onOverlayLoading}
+          onOverlayError={onOverlayError}
         />
-
-        <div
-          ref={probeTagRef}
-          className="probe-tag"
-          role="status"
-          aria-live="polite"
-        >
-          {probe && (
-            <>
-              <button
-                type="button"
-                className="probe-close"
-                onClick={() => onProbe(null)}
-                aria-label="Close height reading"
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-              <span className="probe-kicker">Height here</span>
-              <strong>{formatMeters(probe.height)}</strong>
-              <span className="probe-coords">{formatCoord(probe.lat, probe.lon)}</span>
-            </>
-          )}
-        </div>
       </div>
+
+      {view3d && (
+        <div className="canvas-layer">
+          <TerrainCanvas
+            ref={canvasRef}
+            terrain={terrain}
+            style={style}
+            textureRev={textureRev}
+            exaggeration={EXAGGERATION[exag]}
+            spin={spin}
+            reserveRightPx={!isMobileUi && fullDock ? 264 : 0}
+            resetSignal={resetSignal}
+            probeLabelRef={probeTagRef}
+            ariaLabel={canvasLabel}
+            onProbe={onProbe}
+            onOutsidePick={onOutsidePick}
+            onUserInteract={onUserInteract}
+            onAzimuth={setAzimuth}
+            onToggleSpin={onToggleSpin}
+            onRequestClearProbe={onRequestClearProbe}
+            onRequestReset={onResetView}
+          />
+
+          <div
+            ref={probeTagRef}
+            className="probe-tag"
+            role="status"
+            aria-live="polite"
+          >
+            {probe && (
+              <>
+                <button
+                  type="button"
+                  className="probe-close"
+                  onClick={() => onProbe(null)}
+                  aria-label="Close height reading"
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+                <span className="probe-kicker">Height here</span>
+                <strong>{formatMeters(probe.height)}</strong>
+                <span className="probe-coords">{formatCoord(probe.lat, probe.lon)}</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {isMobileUi ? (
         <>
@@ -232,6 +311,17 @@ export function Stage({
               <span>Gipfelblick</span>
             </div>
             <div className="mobile-actions">
+              <button
+                type="button"
+                className={`glass-icon-btn glass-toggle-btn ${view3d ? 'is-on' : ''}`}
+                onClick={() => onView(view3d ? 'map' : '3d')}
+                aria-label={view3d ? 'Show 2D map' : 'Show 3D terrain'}
+                aria-pressed={view3d}
+                title={view3d ? 'Back to the 2D map' : 'Lift the land into 3D'}
+              >
+                {view3d ? <MapIcon size={17} aria-hidden="true" /> : <Box size={17} aria-hidden="true" />}
+                <span>{view3d ? 'Map' : '3D'}</span>
+              </button>
               <button
                 type="button"
                 className="glass-icon-btn"
@@ -253,13 +343,17 @@ export function Stage({
             </div>
           </div>
 
+          <div className="mobile-mode">
+            <ModeSwitch mode={mode} onChange={onMode} />
+          </div>
+
           <header className="stage-place stage-place--mobile">
             <p className="stage-eyebrow">
               <span className="eyebrow__dot" aria-hidden="true" />
-              {CATEGORY_META[placeCategory].label} · {placeRegion}
+              {CATEGORY_META[place.category].label} · {place.region}
             </p>
-            <Heading className="place-title">{placeName}</Heading>
-            {placeLocalName && <p className="place-local-mobile">{placeLocalName}</p>}
+            <Heading className="place-title">{place.name}</Heading>
+            {place.localName && <p className="place-local-mobile">{place.localName}</p>}
             <div className="place-meta place-meta--mobile">
               {heightChip}
               {boundaryChip}
@@ -271,11 +365,11 @@ export function Stage({
           <header className="stage-place">
             <p className="stage-eyebrow">
               <span className="eyebrow__dot" aria-hidden="true" />
-              {CATEGORY_META[placeCategory].label} · {placeRegion}
+              {CATEGORY_META[place.category].label} · {place.region}
             </p>
-            <Heading className="place-title">{placeName}</Heading>
-            {placeLocalName && <p className="place-local">{placeLocalName}</p>}
-            <p className="place-desc">{placeDescription}</p>
+            <Heading className="place-title">{place.name}</Heading>
+            {place.localName && <p className="place-local">{place.localName}</p>}
+            <p className="place-desc">{place.description}</p>
             <div className="place-meta">
               {heightChip}
               {boundaryChip}
@@ -305,6 +399,34 @@ export function Stage({
         </div>
       )}
 
+      {!isMobileUi && (
+        <div className="stage-toolbar" role="group" aria-label="View and mode">
+          <div className="seg-pill view-switch" role="group" aria-label="Map or 3D">
+            <button
+              type="button"
+              className={isMap ? 'is-selected' : ''}
+              aria-pressed={isMap}
+              title="2D map — pan and zoom freely over all of Bavaria"
+              onClick={() => onView('map')}
+            >
+              <MapIcon size={14} aria-hidden="true" />
+              <span>Map</span>
+            </button>
+            <button
+              type="button"
+              className={view3d ? 'is-selected' : ''}
+              aria-pressed={view3d}
+              title="3D terrain — tilt, spin and lift the land"
+              onClick={() => onView('3d')}
+            >
+              <Box size={14} aria-hidden="true" />
+              <span>3D</span>
+            </button>
+          </div>
+          <ModeSwitch mode={mode} onChange={onMode} />
+        </div>
+      )}
+
       {showCompactControls ? (
         <div className="quick-style" role="group" aria-label="Surface and view settings">
           {STYLES.map((item) => {
@@ -331,7 +453,7 @@ export function Stage({
             className="quick-style__btn quick-style__btn--view"
             onClick={onOpenSettings}
             aria-label="Open view settings"
-            title="Area, height strength and spin"
+            title="Surface and view settings"
           >
             <SlidersHorizontal size={17} aria-hidden="true" />
             <span>View</span>
@@ -348,6 +470,8 @@ export function Stage({
             area={area}
             exag={exag}
             spin={spin}
+            is3d={view3d}
+            mode={mode}
             onStyle={onStyle}
             onArea={onArea}
             onExag={onExag}
@@ -389,6 +513,36 @@ export function Stage({
             </div>
           )}
 
+          {isMap && (
+            <div className="stage-bottom__map">
+              {overlayShown && overlayInfo && (
+                <div className="stats-pill stats-pill--map" aria-label="Height colours summary">
+                  <span className="stat" title="Lowest ground in this map view">
+                    <small>Low</small>
+                    <strong>{formatMeters(overlayInfo.min)}</strong>
+                  </span>
+                  <span
+                    className="legend-bar"
+                    style={{ background: overlayInfo.relic ? relicGradient() : relativeHeightGradient() }}
+                    aria-hidden="true"
+                  />
+                  <span className="stat" title="Highest ground in this map view">
+                    <small>High</small>
+                    <strong>{formatMeters(overlayInfo.max)}</strong>
+                  </span>
+                  <span className="stats-divider" aria-hidden="true" />
+                  <span className="stat stat--area" title="Distance between contour lines">
+                    <small>Contours</small>
+                    <strong>every {overlayInfo.interval} m</strong>
+                  </span>
+                </div>
+              )}
+              <div className="stage-credit">
+                © Bayerische Vermessungsverwaltung · CC BY 4.0 · Data changed · Summits © OpenStreetMap
+              </div>
+            </div>
+          )}
+
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
@@ -396,18 +550,20 @@ export function Stage({
             </div>
           )}
 
-          <button
-            type="button"
-            className="compass"
-            onClick={onResetView}
-            aria-label="Reset view to the starting angle"
-            title="Reset view"
-          >
-            <span className="compass-north" style={{ transform: `rotate(${azimuth.toFixed(1)}deg)` }}>
-              <span className="compass-arrow" aria-hidden="true" />
-              <span className="compass-label">N</span>
-            </span>
-          </button>
+          {view3d && (
+            <button
+              type="button"
+              className="compass"
+              onClick={onResetView}
+              aria-label="Reset view to the starting angle"
+              title="Reset view"
+            >
+              <span className="compass-north" style={{ transform: `rotate(${azimuth.toFixed(1)}deg)` }}>
+                <span className="compass-arrow" aria-hidden="true" />
+                <span className="compass-label">N</span>
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -425,6 +581,20 @@ export function Stage({
         </div>
       )}
 
+      {surfaceNotice && (
+        <div className="top-notice" role="status">
+          <LoaderCircle size={15} className="spin" aria-hidden="true" />
+          <span>Loading the {surfaceName}…</span>
+        </div>
+      )}
+
+      {mapBusyNotice && (
+        <div className="top-notice" role="status">
+          <LoaderCircle size={15} className="spin" aria-hidden="true" />
+          <span>Reading heights for colours…</span>
+        </div>
+      )}
+
       {initialLoading && (
         <div className="stage-loader">
           <div className="loader-card">
@@ -436,13 +606,13 @@ export function Stage({
             </div>
             <div>
               <strong>Raising the terrain…</strong>
-              <p>Fetching official heights for {placeName}.</p>
+              <p>Fetching official heights for {place.name}.</p>
             </div>
           </div>
         </div>
       )}
 
-      {status === 'error' && (
+      {view3d && status === 'error' && (
         <div className="stage-error" role="alert">
           <div className="error-card">
             <span className="error-card__icon" aria-hidden="true">
@@ -457,7 +627,7 @@ export function Stage({
             </button>
             <p className="error-card__hint">
               <CircleAlert size={13} aria-hidden="true" />
-              You can also pick another place while you wait.
+              You can also go back to the map or pick another place while you wait.
             </p>
           </div>
         </div>

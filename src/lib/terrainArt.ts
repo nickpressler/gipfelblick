@@ -1,5 +1,5 @@
-import type { HeightGridData, TerrainTextures } from '../types';
-import { PALETTE_MAX_HEIGHT, PALETTE_MIN_HEIGHT, buildPaletteLut, paletteAtT } from './palette';
+import type { HeightGridData } from '../types';
+import { PALETTE_MAX_HEIGHT, PALETTE_MIN_HEIGHT, buildPaletteLut, niceContourInterval, paletteAtT, relicAtT } from './palette';
 
 // Smaller screens get 1536 px textures to keep memory use safe on phones.
 // Tablets and desktops get 2048 px textures for clearly sharper land.
@@ -156,12 +156,15 @@ function makeHeightsCanvas(
   valid: Uint8Array,
   interval: number,
   size: number,
+  relic = false,
 ): HTMLCanvasElement {
   const out = new ImageData(new Uint8ClampedArray(baseData), size, size);
   const data = out.data;
-  const inkR = CONTOUR_INK[0];
-  const inkG = CONTOUR_INK[1];
-  const inkB = CONTOUR_INK[2];
+  const inkR = relic ? 20 : CONTOUR_INK[0];
+  const inkG = relic ? 24 : CONTOUR_INK[1];
+  const inkB = relic ? 44 : CONTOUR_INK[2];
+  const majorAlpha = relic ? 0.68 : 0.54;
+  const minorAlpha = relic ? 0.44 : 0.32;
 
   for (let py = 1; py < size - 1; py++) {
     const rowStart = py * size;
@@ -181,8 +184,8 @@ function makeHeightsCanvas(
       if (pxDist > 1.15) continue;
 
       const major = ((level % 5) + 5) % 5 === 0;
-      const width = major ? 1.2 : 0.7;
-      const alpha = clamp(1 - pxDist / width, 0, 1) * (major ? 0.54 : 0.32);
+      const width = major ? (relic ? 1.35 : 1.2) : relic ? 0.8 : 0.7;
+      const alpha = clamp(1 - pxDist / width, 0, 1) * (major ? majorAlpha : minorAlpha);
       if (alpha <= 0.004) continue;
 
       const o = idx * 4;
@@ -196,7 +199,70 @@ function makeHeightsCanvas(
   canvas.width = size;
   canvas.height = size;
   canvas.getContext('2d')!.putImageData(out, 0, 0);
+
+  if (relic) drawContourLabels(canvas.getContext('2d')!, heightField, valid, interval, size);
   return canvas;
+}
+
+/** Write a few elevation numbers on every fifth contour line (relic hunting mode). */
+function drawContourLabels(
+  ctx: CanvasRenderingContext2D,
+  heightField: Float32Array,
+  valid: Uint8Array,
+  interval: number,
+  size: number,
+): void {
+  ctx.save();
+  ctx.font = `700 ${Math.round(size / 124)}px 'DM Sans Variable', system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const step = Math.round(size / 15);
+  const placed: Array<[number, number]> = [];
+  const cols = 3;
+  const rows = 3;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cx = Math.round(size * (0.2 + c * 0.3) + (r % 2) * size * 0.07);
+      const cy = Math.round(size * (0.22 + r * 0.28));
+      let best = -1;
+      let bestScore = Infinity;
+      const rx = Math.round(size * 0.075);
+      const ry = Math.round(size * 0.075);
+      for (let dy = -ry; dy <= ry; dy += 3) {
+        const y = cy + dy;
+        if (y < step || y >= size - step) continue;
+        for (let dx = -rx; dx <= rx; dx += 3) {
+          const x = cx + dx;
+          if (x < rx || x >= size - rx) continue;
+          const idx = y * size + x;
+          if (!valid[idx]) continue;
+          const val = heightField[idx];
+          const level = Math.round(val / interval);
+          if (((level % 5) + 5) % 5 !== 0) continue;
+          const off = Math.abs(val - level * interval);
+          if (off > 0.1 * interval) continue;
+          const score = off + (Math.abs(dx) + Math.abs(dy)) * 0.002;
+          if (score < bestScore) {
+            bestScore = score;
+            best = idx;
+          }
+        }
+      }
+      if (best < 0) continue;
+      const y = Math.floor(best / size);
+      const x = best % size;
+      if (placed.some(([px, py]) => Math.hypot(px - x, py - y) < size * 0.2)) continue;
+      placed.push([x, y]);
+      const label = `${Math.round(heightField[best] / interval) * interval} m`;
+      ctx.lineWidth = Math.max(3, size / 380);
+      ctx.strokeStyle = 'rgba(250, 247, 240, 0.92)';
+      ctx.lineJoin = 'round';
+      ctx.strokeText(label, x, y);
+      ctx.fillStyle = '#16202c';
+      ctx.fillText(label, x, y);
+    }
+  }
+  ctx.restore();
 }
 
 /** Read the official hillshade and turn it into a 0–1 light field (1 = no shading, e.g. outside Bavaria). */
@@ -245,67 +311,100 @@ function dataToCanvas(data: Uint8ClampedArray, size: number): HTMLCanvasElement 
   return canvas;
 }
 
-/**
- * Build the textured layers from official heights and WMS images:
- *  - aerial: official DOP20 photo over the 3D surface
- *  - lidar: absolute height tint × official hillshade (both from LiDAR terrain data)
- *  - historic: official historical survey map (Positionsblätter or Uraufnahme)
- *  - heights: local height ramp with soft hillshade and fine contour lines
- */
-export function buildTerrainTextures(
-  heights: HeightGridData,
-  dop: ImageBitmap | null,
-  relief: ImageBitmap | null,
-  historic: ImageBitmap | null,
-): TerrainTextures {
+interface Prepared3D {
+  size: number;
+  heightField: Float32Array;
+  valid: Uint8Array;
+  paperData: Uint8ClampedArray;
+}
+
+function prepare(heights: HeightGridData): Prepared3D {
   const size = TEXTURE_SIZE;
   const paper = makePaperCanvas(size);
   const paperData = paper.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, size, size).data;
   const { heightField, valid } = buildFields(heights, size);
+  return { size, heightField, valid, paperData };
+}
 
-  const base = new ImageData(size, size);
-  const localBase = new ImageData(size, size);
-  const bd = base.data;
-  const ld = localBase.data;
+/** Fill an ImageData with the absolute (Bavaria-wide) ramp, or with relative colors when local. */
+function fillRamp(
+  prep: Prepared3D,
+  heights: HeightGridData,
+  local: boolean,
+  relic: boolean,
+): Uint8ClampedArray {
+  const { size, heightField, valid, paperData } = prep;
+  const data = new Uint8ClampedArray(size * size * 4);
   const total = size * size;
   const range = Math.max(heights.max - heights.min, 0.5);
+  const localLut = relic ? null : LOCAL_LUT;
   for (let idx = 0; idx < total; idx++) {
     const o = idx * 4;
-    if (valid[idx]) {
-      const h = heightField[idx];
-      const l = lutOffset(h);
-      bd[o] = LUT[l];
-      bd[o + 1] = LUT[l + 1];
-      bd[o + 2] = LUT[l + 2];
-      bd[o + 3] = 255;
-
-      const t = clamp((h - heights.min) / range, 0, 1);
-      const ll = Math.round(t * LOCAL_LUT_SCALE) * 3;
-      ld[o] = LOCAL_LUT[ll];
-      ld[o + 1] = LOCAL_LUT[ll + 1];
-      ld[o + 2] = LOCAL_LUT[ll + 2];
-      ld[o + 3] = 255;
-    } else {
-      bd[o] = paperData[o];
-      bd[o + 1] = paperData[o + 1];
-      bd[o + 2] = paperData[o + 2];
-      bd[o + 3] = 255;
-      ld[o] = paperData[o];
-      ld[o + 1] = paperData[o + 1];
-      ld[o + 2] = paperData[o + 2];
-      ld[o + 3] = 255;
+    if (!valid[idx]) {
+      data[o] = paperData[o];
+      data[o + 1] = paperData[o + 1];
+      data[o + 2] = paperData[o + 2];
+      data[o + 3] = 255;
+      continue;
     }
+    const h = heightField[idx];
+    if (local) {
+      const t = clamp((h - heights.min) / range, 0, 1);
+      if (localLut) {
+        const ll = Math.round(t * LOCAL_LUT_SCALE) * 3;
+        data[o] = localLut[ll];
+        data[o + 1] = localLut[ll + 1];
+        data[o + 2] = localLut[ll + 2];
+      } else {
+        const [r, g, b] = relicAtT(t);
+        data[o] = r;
+        data[o + 1] = g;
+        data[o + 2] = b;
+      }
+    } else {
+      const l = lutOffset(h);
+      data[o] = LUT[l];
+      data[o + 1] = LUT[l + 1];
+      data[o + 2] = LUT[l + 2];
+    }
+    data[o + 3] = 255;
   }
+  return data;
+}
 
-  const shade = relief ? buildShadeField(relief, valid, size) : null;
-  const lidarData = shade ? applyShading(bd, shade, 0.34, 1.02) : null;
-  const heightsBase = shade ? applyShading(ld, shade, 0.58, 1.05) : ld;
-  const heightsCanvas = makeHeightsCanvas(heightsBase, heightField, valid, heights.contourInterval, size);
+/** 3D: absolute height tint × official hillshade (LiDAR relief surface). */
+export function buildLidarTexture(heights: HeightGridData, relief: ImageBitmap | null): HTMLCanvasElement | undefined {
+  if (!relief) return undefined;
+  const prep = prepare(heights);
+  const shade = buildShadeField(relief, prep.valid, prep.size);
+  const base = fillRamp(prep, heights, false, false);
+  return dataToCanvas(applyShading(base, shade, 0.34, 1.02), prep.size);
+}
 
-  return {
-    aerial: dop ? makeMaskedImageCanvas(dop, valid, paperData, size) : undefined,
-    lidar: lidarData ? dataToCanvas(lidarData, size) : undefined,
-    historic: historic ? makeMaskedImageCanvas(historic, valid, paperData, size, true) : undefined,
-    heights: heightsCanvas,
-  };
+/** 3D: local height ramp with soft hillshade and contour lines. */
+export function buildHeightsTexture(
+  heights: HeightGridData,
+  relief: ImageBitmap | null,
+  relic = false,
+): HTMLCanvasElement {
+  const prep = prepare(heights);
+  const shade = relief ? buildShadeField(relief, prep.valid, prep.size) : null;
+  const base = fillRamp(prep, heights, true, relic);
+  const shaded = shade ? applyShading(base, shade, relic ? 0.46 : 0.58, relic ? 1.06 : 1.05) : base;
+  const interval = relic
+    ? niceContourInterval(Math.max(heights.max - heights.min, 0.5) * 0.55)
+    : heights.contourInterval;
+  return makeHeightsCanvas(shaded, prep.heightField, prep.valid, interval, prep.size, relic);
+}
+
+/** 3D: official DOP20 aerial photo, masked to Bavaria. */
+export function buildAerialTexture(heights: HeightGridData, dop: ImageBitmap): HTMLCanvasElement {
+  const prep = prepare(heights);
+  return makeMaskedImageCanvas(dop, prep.valid, prep.paperData, prep.size);
+}
+
+/** 3D: official historical survey map, masked to Bavaria. */
+export function buildHistoricTexture(heights: HeightGridData, historic: ImageBitmap): HTMLCanvasElement {
+  const prep = prepare(heights);
+  return makeMaskedImageCanvas(historic, prep.valid, prep.paperData, prep.size, true);
 }

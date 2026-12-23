@@ -15,6 +15,7 @@
 const ELEVATION_API = 'https://geoservices.bayern.de/bvvapi/od/hoehen/v1/elevation/list';
 const MAX_BODY_BYTES = 512 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
+const UPSTREAM_RETRY_DELAY_MS = 160;
 
 interface PagesContext {
   request: Request;
@@ -57,13 +58,22 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     return jsonResponse(413, JSON.stringify({ error: 'payload_too_large' }));
   }
 
-  try {
-    const upstream = await fetch(ELEVATION_API, {
+  const callUpstream = () =>
+    fetch(ELEVATION_API, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body,
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+
+  try {
+    let upstream = await callUpstream();
+    // The official service sometimes answers a good batch with a brief 5xx; retry once.
+    if (upstream.status >= 500 && upstream.status !== 501) {
+      await upstream.arrayBuffer().catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, UPSTREAM_RETRY_DELAY_MS));
+      upstream = await callUpstream();
+    }
     const text = await upstream.text();
     return jsonResponse(upstream.status, text);
   } catch {

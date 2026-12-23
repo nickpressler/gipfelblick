@@ -19,6 +19,8 @@ export interface TerrainCanvasHandle {
 interface TerrainCanvasProps {
   terrain: TerrainPayload | null;
   style: SurfaceStyle;
+  /** Bumped when a surface texture was added to the loaded terrain. */
+  textureRev: number;
   exaggeration: number;
   spin: boolean;
   reserveRightPx: number;
@@ -38,6 +40,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   {
     terrain,
     style,
+    textureRev,
     exaggeration,
     spin,
     reserveRightPx,
@@ -121,6 +124,10 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   useEffect(() => {
     if (terrain) sceneRef.current?.setTerrain(terrain);
   }, [terrain]);
+
+  useEffect(() => {
+    if (textureRev > 0) sceneRef.current?.syncTextures();
+  }, [textureRev]);
 
   useEffect(() => {
     sceneRef.current?.setStyle(style);

@@ -49,13 +49,22 @@ function elevationProxy() {
 
     req.on('end', async () => {
       if (aborted) return;
-      try {
-        const upstream = await fetch(ELEVATION_API, {
+      const body = Buffer.concat(chunks);
+      const callUpstream = () =>
+        fetch(ELEVATION_API, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: Buffer.concat(chunks),
+          body,
           signal: AbortSignal.timeout(25_000),
         });
+      try {
+        let upstream = await callUpstream();
+        // Brief upstream 5xx answers are common under load; retry once before giving up.
+        if (upstream.status >= 500 && upstream.status !== 501) {
+          await upstream.arrayBuffer().catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 160));
+          upstream = await callUpstream();
+        }
         const text = await upstream.text();
         sendJson(upstream.status, text);
       } catch {
@@ -93,7 +102,7 @@ export default defineConfig({
         name: 'Gipfelblick — Bavaria LiDAR Explorer',
         short_name: 'Gipfelblick',
         description:
-          'Explore Bavaria in 3D with official LiDAR terrain, high-resolution aerial photos and historical maps. Pick a place, spin the landscape and tap the ground to read its height.',
+          'Explore Bavaria on a 2D map or in 3D with official LiDAR terrain, aerial photos and historical maps. Relic hunting shows fine height colours; hiking mode adds summit markers.',
         lang: 'en',
         dir: 'ltr',
         theme_color: '#0f2a23',
@@ -128,7 +137,7 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'bavaria-wms-images',
-              expiration: { maxEntries: 24, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              expiration: { maxEntries: 420, maxAgeSeconds: 60 * 60 * 24 * 14 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

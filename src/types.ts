@@ -1,6 +1,6 @@
 export type Category = 'mountain' | 'lake' | 'town' | 'nature' | 'pin';
 
-export type PlaceSource = 'curated' | 'search' | 'map' | 'geolocation' | 'url';
+export type PlaceSource = 'curated' | 'search' | 'map' | 'geolocation' | 'url' | 'summit';
 
 export interface Place {
   id: string;
@@ -25,6 +25,28 @@ export interface Place {
 export type SurfaceStyle = 'aerial' | 'lidar' | 'historic' | 'heights';
 export type AreaPreset = 'wide' | 'balanced' | 'close';
 export type ExagPreset = 'natural' | 'clear' | 'bold';
+export type AppMode = 'explore' | 'relic' | 'hiking';
+export type ViewKind = 'map' | '3d';
+
+export const MODE_META: Record<AppMode, { label: string; short: string; blurb: string }> = {
+  explore: {
+    label: 'Explore',
+    short: 'Explore',
+    blurb: 'The official map of Bavaria, with 3D land when you want it.',
+  },
+  relic: {
+    label: 'Relic hunting',
+    short: 'Relic',
+    blurb: 'Close-up height colours and fine contours for earthworks, old roads and buildings.',
+  },
+  hiking: {
+    label: 'Hiking',
+    short: 'Hiking',
+    blurb: 'Aerial photos with summit markers across Bavaria.',
+  },
+};
+
+export const APP_MODES: AppMode[] = ['explore', 'relic', 'hiking'];
 
 export const AREA_HALF_METERS: Record<AreaPreset, number> = {
   wide: 3000,
@@ -119,6 +141,28 @@ export interface TerrainPayload {
   hasAerial: boolean;
   hasRelief: boolean;
   hasHistoric: boolean;
+  /** Surfaces whose image service failed for this view, so we do not retry in a loop. */
+  surfaceFailed?: Partial<Record<SurfaceStyle, boolean>>;
+}
+
+/** A rectangular height grid in WGS84 bounds, used for coloured relief on the 2D map. */
+export interface HeightBox {
+  n: number;
+  grid: Float32Array;
+  validMask: Uint8Array;
+  validCount: number;
+  min: number;
+  max: number;
+  bounds: { west: number; south: number; east: number; north: number };
+  contourInterval: number;
+  fetchedAt: number;
+}
+
+export interface OverlayInfo {
+  min: number;
+  max: number;
+  interval: number;
+  relic: boolean;
 }
 
 export interface ProbeInfo {

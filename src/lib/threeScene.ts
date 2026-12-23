@@ -293,6 +293,23 @@ export class TerrainScene {
     this.applyMaterial();
   }
 
+  /** Pick up textures that were built after the terrain loaded (lazy surface loading). */
+  syncTextures(): void {
+    const payload = this.payload;
+    if (!payload) return;
+    let changed = false;
+    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as SurfaceStyle[]) {
+      const canvas = payload.textures[style];
+      if (!canvas) continue;
+      const existing = this.textures[style];
+      if (existing && existing.image === canvas) continue;
+      existing?.dispose();
+      this.textures[style] = this.createTexture(canvas);
+      changed = true;
+    }
+    if (changed) this.applyMaterial();
+  }
+
   setExaggeration(value: number): void {
     if (Math.abs(value - this.exaggeration) < 1e-6) return;
     this.exaggeration = value;
