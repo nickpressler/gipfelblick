@@ -41,6 +41,7 @@ import {
   type MeasureProfile,
 } from './lib/measure';
 import {
+  MAX_PROJECTS,
   addProjectItem,
   createProject,
   loadProjects,
@@ -55,6 +56,7 @@ import {
   type ProjectItem,
   type ProjectTarget,
   type SavedViewState,
+  type TrimKind,
 } from './lib/projects';
 import { buildShareUrl, copyText } from './lib/share';
 import { isInBavariaBBox } from './lib/geo';
@@ -342,6 +344,11 @@ export function App() {
 
   const requestSeq = useRef(0);
   const lastStablePlaceRef = useRef<Place>(initial.place);
+  // Help says the device location is never saved. Saving and sharing use the last real place instead.
+  const shareablePlace = useCallback(
+    (source: Place): Place => (source.source === 'geolocation' ? lastStablePlaceRef.current : source),
+    [],
+  );
   const reverseAbortRef = useRef<AbortController | null>(null);
   const flySeq = useRef(0);
   const styleRef = useRef(style);
@@ -369,11 +376,6 @@ export function App() {
     flySeq.current += 1;
     setFlyRequest({ lon: next.lon, lat: next.lat, zoom, token: flySeq.current });
   }, []);
-
-  // Keep saved projects in this browser.
-  useEffect(() => {
-    saveProjects(projects);
-  }, [projects]);
 
   // Online / offline status.
   useEffect(() => {
@@ -516,7 +518,9 @@ export function App() {
   // the 2D map centre and zoom are part of the address, so reloading or copying the address
   // bar brings the same view back.
   useEffect(() => {
-    const shareable = place.source === 'geolocation' ? lastStablePlaceRef.current : place;
+    const shareable = shareablePlace(place);
+    // Do not put a map view around the device location into the address.
+    const hideViewport = view3d || place.source === 'geolocation';
     const measure = measureOpen && measurePoints.length > 0 ? { mode: measureMode, points: measurePoints } : null;
     try {
       window.history.replaceState(
@@ -524,7 +528,7 @@ export function App() {
         '',
         buildShareUrl(
           { place: shareable, style, colors, area, exag, mode, view3d },
-          { measure, measureName, viewport: view3d ? null : mapViewport },
+          { measure, measureName, viewport: hideViewport ? null : mapViewport },
         ),
       );
     } catch {
@@ -540,7 +544,7 @@ export function App() {
     } catch {
       // Ignore blocked storage.
     }
-  }, [place, style, colors, area, exag, mode, view3d, measureOpen, measureMode, measurePoints, measureName, mapViewport]);
+  }, [place, style, colors, area, exag, mode, view3d, measureOpen, measureMode, measurePoints, measureName, mapViewport, shareablePlace]);
 
   // Escape clears a height reading when it has focus outside the 3D view.
   useEffect(() => {
@@ -854,35 +858,68 @@ export function App() {
 
   const buildViewSnapshot = useCallback((): SavedViewState => {
     const viewport = mapViewportRef.current;
+    const privatePlace = place.source === 'geolocation';
     return {
-      place,
+      place: shareablePlace(place),
       style,
       colors,
       area,
       exag,
       mode,
       view3d,
-      ...(!view3d && viewport ? { viewport } : {}),
+      // The device location is never saved, and neither is a map view around it.
+      ...(!view3d && !privatePlace && viewport ? { viewport } : {}),
     };
-  }, [place, style, colors, area, exag, mode, view3d]);
+  }, [place, style, colors, area, exag, mode, view3d, shareablePlace]);
+
+  /** Keep the new list in this browser. Returns false when the browser will not store it. */
+  const commitProjects = useCallback((next: Project[]): boolean => {
+    setProjects(next);
+    return saveProjects(next);
+  }, []);
+
+  // Tell the user how a save went, including a full browser store or a full project.
+  const savedToast = useCallback(
+    (itemName: string, projectName: string, ok: boolean, trimmed: TrimKind, tail: string) => {
+      if (!ok) {
+        showToast(
+          `“${itemName}” is not saved. This browser could not store your projects. Free some browser data and try again.`,
+          'error',
+        );
+      } else if (trimmed === 'item') {
+        showToast(
+          `Saved “${itemName}” to “${projectName}”. The project was full, so its oldest item was removed.`,
+          'success',
+        );
+      } else if (trimmed === 'project') {
+        showToast(
+          `Saved “${itemName}” to “${projectName}”. You can have ${MAX_PROJECTS} projects, so the oldest one was removed.`,
+          'success',
+        );
+      } else {
+        showToast(`Saved “${itemName}” to “${projectName}”. ${tail}`, 'success');
+      }
+    },
+    [showToast],
+  );
 
   const storeItem = useCallback(
-    (item: ProjectItem, target: ProjectTarget): Project => {
+    (item: ProjectItem, target: ProjectTarget) => {
       const result = addProjectItem(projects, target, item);
-      setProjects(result.projects);
+      const ok = commitProjects(result.projects);
       rememberProject(result.project.id);
-      return result.project;
+      return { project: result.project, ok, trimmed: result.trimmed };
     },
-    [projects],
+    [projects, commitProjects],
   );
 
   const handleSaveView = useCallback(
     (name: string, target: ProjectTarget) => {
       const item: ProjectItem = { id: newId('itm'), name, createdAt: Date.now(), view: buildViewSnapshot() };
-      const project = storeItem(item, target);
-      showToast(`Saved “${item.name}” to “${project.name}”. Open it again from Projects, or copy its link there.`, 'success');
+      const { project, ok, trimmed } = storeItem(item, target);
+      savedToast(item.name, project.name, ok, trimmed, 'Open it again from Projects, or copy its link there.');
     },
-    [buildViewSnapshot, storeItem, showToast],
+    [buildViewSnapshot, storeItem, savedToast],
   );
 
   const openSaveMeasure = useCallback(() => {
@@ -899,12 +936,12 @@ export function App() {
         view: buildViewSnapshot(),
         measure,
       };
-      const project = storeItem(item, target);
+      const { project, ok, trimmed } = storeItem(item, target);
       setMeasureName(item.name);
       setSaveMeasureOpen(false);
-      showToast(`Saved “${item.name}” to “${project.name}”. Copy its link from Projects, or with the Link button.`, 'success');
+      savedToast(item.name, project.name, ok, trimmed, 'Copy its link from Projects, or with the Link button.');
     },
-    [measureMode, measurePoints, buildViewSnapshot, storeItem, showToast],
+    [measureMode, measurePoints, buildViewSnapshot, storeItem, savedToast],
   );
 
   const handleCopyMeasureLink = useCallback(async () => {
@@ -912,7 +949,7 @@ export function App() {
     const url =
       window.location.origin +
       buildShareUrl(
-        { place, style, colors, area, exag, mode, view3d },
+        { place: shareablePlace(place), style, colors, area, exag, mode, view3d },
         { measure: { mode: measureMode, points: measurePoints }, measureName },
       );
     const ok = await copyText(url);
@@ -922,7 +959,7 @@ export function App() {
         : 'The link could not be copied. Copy it from the address bar instead.',
       ok ? 'success' : 'error',
     );
-  }, [place, style, colors, area, exag, mode, view3d, measureMode, measurePoints, measureName, showToast]);
+  }, [place, shareablePlace, style, colors, area, exag, mode, view3d, measureMode, measurePoints, measureName, showToast]);
 
   const handleCopyItemLink = useCallback(
     async (item: ProjectItem): Promise<boolean> => {
@@ -963,7 +1000,9 @@ export function App() {
       setProjectsOpen(false);
       setProbe(null);
       const { view } = item;
-      setPlace(view.place);
+      // Items never hold the device location; fall back to the last real place if an old one does.
+      const targetPlace = shareablePlace(view.place);
+      setPlace(targetPlace);
       setStyle(view.style);
       setColors(view.colors);
       setArea(view.area);
@@ -991,8 +1030,8 @@ export function App() {
           setFlyRequest({ lon: view.viewport.lon, lat: view.viewport.lat, zoom: view.viewport.zoom, token });
         } else {
           setFlyRequest({
-            lon: view.place.lon,
-            lat: view.place.lat,
+            lon: targetPlace.lon,
+            lat: targetPlace.lat,
             zoom: view.mode === 'relic' ? RELIC_ZOOM : 13.4,
             token,
           });
@@ -1000,30 +1039,54 @@ export function App() {
       }
       showToast(`Opened “${item.name}”.`, 'info');
     },
-    [closeMeasure, showToast],
+    [closeMeasure, shareablePlace, showToast],
   );
 
   const handleCreateProject = useCallback(
     (name: string) => {
       const result = createProject(projects, name);
-      setProjects(result.projects);
+      const ok = commitProjects(result.projects);
       rememberProject(result.project.id);
-      showToast(`Project “${result.project.name}” created.`, 'success');
+      if (!ok) {
+        showToast('The project is not saved. This browser could not store your projects.', 'error');
+      } else if (result.trimmed === 'project') {
+        showToast(
+          `Project “${result.project.name}” created. You can have ${MAX_PROJECTS} projects, so the oldest one was removed.`,
+          'success',
+        );
+      } else {
+        showToast(`Project “${result.project.name}” created.`, 'success');
+      }
     },
-    [projects, showToast],
+    [projects, commitProjects, showToast],
   );
 
-  const handleRenameProject = useCallback((projectId: string, name: string) => {
-    setProjects((prev) => renameProject(prev, projectId, name));
-  }, []);
+  const handleRenameProject = useCallback(
+    (projectId: string, name: string) => {
+      if (!commitProjects(renameProject(projects, projectId, name))) {
+        showToast('The new name is not saved. This browser could not store your projects.', 'error');
+      }
+    },
+    [projects, commitProjects, showToast],
+  );
 
-  const handleDeleteProject = useCallback((projectId: string) => {
-    setProjects((prev) => removeProject(prev, projectId));
-  }, []);
+  const handleDeleteProject = useCallback(
+    (projectId: string) => {
+      if (!commitProjects(removeProject(projects, projectId))) {
+        showToast('The delete is not saved. This browser could not store your projects.', 'error');
+      }
+    },
+    [projects, commitProjects, showToast],
+  );
 
-  const handleDeleteItem = useCallback((projectId: string, itemId: string) => {
-    setProjects((prev) => removeProjectItem(prev, projectId, itemId));
-  }, []);
+  const handleDeleteItem = useCallback(
+    (projectId: string, itemId: string) => {
+      if (!commitProjects(removeProjectItem(projects, projectId, itemId))) {
+        showToast('The delete is not saved. This browser could not store your projects.', 'error');
+      }
+    },
+    [projects, commitProjects, showToast],
+  );
 
   const openProjects = useCallback(() => {
     setProjectsOpen(true);
@@ -1110,6 +1173,8 @@ export function App() {
       }
     });
   }, [install, showToast]);
+
+  const viewPlace = shareablePlace(place);
 
   return (
     <div className="app">
@@ -1232,7 +1297,7 @@ export function App() {
         open={projectsOpen}
         onClose={() => setProjectsOpen(false)}
         projects={projects}
-        place={place}
+        place={viewPlace}
         onSaveView={handleSaveView}
         onOpenItem={handleOpenItem}
         onCopyItemLink={handleCopyItemLink}
@@ -1243,7 +1308,7 @@ export function App() {
       />
       <SaveMeasurementModal
         open={saveMeasureOpen}
-        defaultName={measureName ?? defaultMeasureName({ mode: measureMode, points: measurePoints }, place.name)}
+        defaultName={measureName ?? defaultMeasureName({ mode: measureMode, points: measurePoints }, viewPlace.name)}
         projects={projects}
         onClose={() => setSaveMeasureOpen(false)}
         onSave={handleSaveMeasure}

@@ -55,7 +55,7 @@ export function SaveMeasurementModal({
 
   return (
     <Modal open={open} onClose={onClose} label="Save measurement" size="sm">
-      <ModalClose onClose={onClose} />
+      <ModalClose onClose={onClose} autoFocus={false} />
       <form className="modal-scroll pj-form-modal" onSubmit={handleSubmit}>
         <p className="modal-eyebrow">Projects</p>
         <h2 className="modal-title modal-title--small">Save this measurement</h2>

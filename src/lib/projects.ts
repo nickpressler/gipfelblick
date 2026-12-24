@@ -48,8 +48,8 @@ export type ProjectTarget = { projectId: string } | { newProjectName: string };
 
 const STORAGE_KEY = 'gb_projects_v1';
 const LAST_PROJECT_KEY = 'gb_last_project';
-const MAX_PROJECTS = 40;
-const MAX_ITEMS = 100;
+export const MAX_PROJECTS = 40;
+export const MAX_ITEMS = 100;
 export const MAX_NAME_LENGTH = 60;
 export const DEFAULT_PROJECT_NAME = 'My project';
 
@@ -89,6 +89,8 @@ function parsePlace(raw: unknown): Place | null {
   if (!raw || typeof raw !== 'object') return null;
   const p = raw as Record<string, unknown>;
   if (typeof p.id !== 'string' || typeof p.name !== 'string') return null;
+  // The device location is never saved, so skip any entry that carries it.
+  if (p.id === 'your-location' || p.source === 'geolocation') return null;
   if (!isNumber(p.lat) || !isNumber(p.lon) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) return null;
   const place: Place = {
     id: p.id.slice(0, 120),
@@ -204,12 +206,14 @@ export function loadProjects(): Project[] {
   }
 }
 
-/** Write saved projects to this browser. */
-export function saveProjects(projects: Project[]): void {
+/** Write saved projects to this browser. Returns false when the browser will not store them. */
+export function saveProjects(projects: Project[]): boolean {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(projects.slice(0, MAX_PROJECTS)));
+    return true;
   } catch {
     // Storage can be full or blocked; the app still works for this visit.
+    return false;
   }
 }
 
@@ -236,14 +240,21 @@ export function defaultProjectId(projects: Project[]): string {
   return projects[0]?.id ?? '';
 }
 
-export function createProject(projects: Project[], name: string): { projects: Project[]; project: Project } {
+/** What was removed to stay inside a limit, so the app can say so. */
+export type TrimKind = 'item' | 'project' | null;
+
+export function createProject(
+  projects: Project[],
+  name: string,
+): { projects: Project[]; project: Project; trimmed: TrimKind } {
   const project: Project = {
     id: newId('prj'),
     name: sanitizeName(name, DEFAULT_PROJECT_NAME),
     createdAt: Date.now(),
     items: [],
   };
-  return { projects: [...projects, project].slice(-MAX_PROJECTS), project };
+  const all = [...projects, project];
+  return { projects: all.slice(-MAX_PROJECTS), project, trimmed: all.length > MAX_PROJECTS ? 'project' : null };
 }
 
 /** Add an item to an existing project or to a new one. Returns the updated list and the project used. */
@@ -251,17 +262,26 @@ export function addProjectItem(
   projects: Project[],
   target: ProjectTarget,
   item: ProjectItem,
-): { projects: Project[]; project: Project } {
+): { projects: Project[]; project: Project; trimmed: TrimKind } {
+  // If the chosen project is gone, use the first project instead of making a new one.
   const existing =
-    'projectId' in target ? projects.find((project) => project.id === target.projectId) : undefined;
+    'projectId' in target
+      ? (projects.find((project) => project.id === target.projectId) ?? projects[0])
+      : undefined;
   if (existing) {
-    const updated: Project = { ...existing, items: [...existing.items, item].slice(-MAX_ITEMS) };
-    return { projects: projects.map((p) => (p.id === existing.id ? updated : p)), project: updated };
+    const all = [...existing.items, item];
+    const updated: Project = { ...existing, items: all.slice(-MAX_ITEMS) };
+    return {
+      projects: projects.map((p) => (p.id === existing.id ? updated : p)),
+      project: updated,
+      trimmed: all.length > MAX_ITEMS ? 'item' : null,
+    };
   }
   const name = 'newProjectName' in target ? target.newProjectName : DEFAULT_PROJECT_NAME;
   const withItem: Project = { ...createProject(projects, name).project, items: [item] };
   // Put a freshly made project first so it is easy to find.
-  return { projects: [withItem, ...projects].slice(0, MAX_PROJECTS), project: withItem };
+  const all = [withItem, ...projects];
+  return { projects: all.slice(0, MAX_PROJECTS), project: withItem, trimmed: all.length > MAX_PROJECTS ? 'project' : null };
 }
 
 export function renameProject(projects: Project[], projectId: string, name: string): Project[] {
@@ -287,6 +307,7 @@ export function measureSummary(measure: MeasureGeometry): string {
   if (points.length === 0) return 'Empty';
   if (mode === 'area') {
     if (points.length >= 3) return `Area · ${formatArea(polygonAreaSquareMeters(points))}`;
+    if (points.length === 1) return 'Area spot';
     return `Area outline · ${formatDistance(pathLengthMeters(points))}`;
   }
   if (points.length === 1) return 'Measured spot';

@@ -138,7 +138,7 @@ export function ProjectsModal({
 
   return (
     <Modal open={open} onClose={onClose} label="Projects" size="lg">
-      <ModalClose onClose={onClose} />
+      <ModalClose onClose={onClose} autoFocus={false} />
       <div className="modal-scroll">
         <p className="modal-eyebrow">Projects · {itemCount === 1 ? '1 saved item' : `${itemCount} saved items`}</p>
         <h2 className="modal-title">Places and measurements you keep</h2>
@@ -166,6 +166,7 @@ export function ProjectsModal({
                 maxLength={MAX_NAME_LENGTH}
                 placeholder="Name this view"
                 autoComplete="off"
+                data-autofocus
                 onChange={(e) => setViewName(e.target.value)}
               />
             </label>
@@ -302,6 +303,9 @@ export function ProjectsModal({
                           onClick={() => {
                             onDeleteProject(project.id);
                             setConfirmProjectId(null);
+                            if (viewSelectedId === project.id) {
+                              setViewSelectedId(defaultProjectId(projects.filter((p) => p.id !== project.id)));
+                            }
                           }}
                         >
                           Delete project

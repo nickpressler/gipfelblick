@@ -104,14 +104,14 @@ export function Modal({ open, onClose, label, size = 'md', children }: ModalProp
   );
 }
 
-export function ModalClose({ onClose }: { onClose(): void }) {
+export function ModalClose({ onClose, autoFocus = true }: { onClose(): void; autoFocus?: boolean }) {
   return (
     <button
       type="button"
       className="modal-close"
       onClick={onClose}
       aria-label="Close window"
-      data-autofocus
+      data-autofocus={autoFocus ? '' : undefined}
     >
       <X size={18} aria-hidden="true" />
     </button>
