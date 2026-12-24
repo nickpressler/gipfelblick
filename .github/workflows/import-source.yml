@@ -1,0 +1,31 @@
+name: Import source from preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/import-source.yml
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Replace source with the verified archive
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://62133d58.gipfelblick.pages.dev/archive.b64" -o /tmp/archive.b64
+          echo "52f02157aca7b3cb2c0a0c6338c0f54f7826d4081d92684306f77ac492cb4469  /tmp/archive.b64" | sha256sum -c -
+          base64 -d /tmp/archive.b64 > /tmp/src.tgz
+          echo "8c59a30492868d93feb87a1db94965dff2a0ec18b4d46533d6d9501437d93deb  /tmp/src.tgz" | sha256sum -c -
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          tar -xzf /tmp/src.tgz -C /tmp/src
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a /tmp/src/. .
+          git config user.name "nickpressler"
+          git config user.email "nick.pressler@icloud.com"
+          git add -A
+          git commit -m "Import Gipfelblick source 5009b91"
+          git push origin HEAD:main
