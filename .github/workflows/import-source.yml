@@ -1,0 +1,27 @@
+name: Import source
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import source archive
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 8 --retry-delay 3 https://14c8c586.gipfelblick.pages.dev/archive.b64 -o /tmp/archive.b64
+          echo "fb1f472a3aeb9a5ee28db1b54a79efff66746e51ce303125ad13021613b57fa4  /tmp/archive.b64" | sha256sum -c -
+          base64 -d /tmp/archive.b64 > /tmp/src.tgz
+          echo "dcb89b884993845c43a930bc4dd5fb9fb5d506bee536e8a35afbf8aaf0b8916a  /tmp/src.tgz" | sha256sum -c -
+          rm -rf /tmp/src && mkdir -p /tmp/src
+          tar -xzf /tmp/src.tgz -C /tmp/src
+          git config user.name "Freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a /tmp/src/. .
+          git add -A
+          git commit -m "Downloaded areas cover the 2D map and colours, many more cities, close-up summits, sharper tiles, 3D follows the view centre"
+          git push origin HEAD:main
