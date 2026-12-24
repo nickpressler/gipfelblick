@@ -7,9 +7,10 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 - **2D map first**: pan and zoom freely over all of Bavaria, with sharp official WMS map tiles
   (1024 px per 512 px tile) and 1,200 city labels like a common map app. Click a city to jump
   there; labels that would overlap are left out.
-- **3D toggle** when you want to tilt, spin and lift the land, with close zoom towards the
-  pointer and double-click to zoom to a spot. Click the ground to move the orbit point and the
-  rendered area to that spot.
+- **3D toggle** when you want to tilt, spin and lift the land. The 3D land builds around the
+  middle of the 2D map and shows a wide window: 5, 8 or 12 km across. Double-click or double-tap
+  to zoom to a spot. A single click reads a height. Hold the ground (mouse or finger) to move the
+  orbit point and the rendered area to that spot. Zooming never recenters the land.
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
   always there. Summit markers from OpenStreetMap appear only in close-up views.
 - **Compare**: pull a divider left or right to compare two map types of the same place side by
@@ -51,16 +52,20 @@ The static site goes to `dist/`.
   hillshade showing through for fine detail. Finished overlays are cached as images per area, so
   turning the colours back on is instant.
 - A pin height is a single 1-point helper request (about 1 s).
-- 3D loads only when you switch it on: heights use 19 batches of 500 points with 10 in flight (two
-  rounds, about 1.5 s), and only the texture that is shown is built: the height colours get the
-  official relief image, and a base surface is built only when the colours are off. The aerial
-  photo is fetched as four smaller tiles in parallel and stitched together. Other surfaces are
-  fetched on demand when you switch to them. Clicking the ground moves the orbit point and
-  loads the land around it; when the view centre moves away from the middle of the land (by
-  zooming towards a point or double-clicking one), the land is loaded around the new centre.
+- 3D loads only when you switch it on, around the middle of the 2D map: heights use 19 batches of
+  500 points with 10 in flight (two rounds, about 1.5 s), and only the texture that is shown is
+  built: the height colours get the official relief image, and a base surface is built only when
+  the colours are off. The aerial photo is fetched as four smaller tiles in parallel and stitched
+  together. Other surfaces are fetched on demand when you switch to them. Each area covers
+  5 × 5 km (close), 8 × 8 km (balanced, default) or 12 × 12 km (wide) on the same 97 × 97 height
+  grid, with 1536 px textures on larger screens and 1280 px on phones: the land is wider and
+  lighter to load and draw, with less detail per metre at the edges. Hold the ground to move the
+  orbit point and load the land around it; zooming, double-clicking and single clicks never
+  reload the land.
 - Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid,
-  the aerial, LiDAR and historical JPEGs for the 2D map and 3D land, and a height colour PNG
-  built from the grid. On the 2D map these images sit under the live WMS tiles as a fast preview,
+  the aerial, LiDAR and historical JPEGs (1536 px, or 1280 px on phones) for the 2D map and 3D
+  land, and a height colour PNG built from the grid. On the 2D map these images sit under the
+  live WMS tiles as a fast preview,
   and they carry the section when offline; the height colours use the stored PNG with no height
   request. When a 3D view opens for a downloaded area, it builds from that store with no network
   request.

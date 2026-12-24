@@ -1,10 +1,10 @@
 import type { HeightGridData } from '../types';
 import { paletteAtT } from './palette';
 
-// Smaller screens get 1536 px textures to keep memory use safe on phones.
-// Tablets and desktops get 2048 px textures for clearly sharper land.
+// The 3D land covers a wide area, so textures stay light: 1280 px on phones and 1536 px on
+// larger screens. That loads faster and uses less memory; the near land still reads clearly.
 const COMPACT_SCREEN = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
-export const TEXTURE_SIZE = COMPACT_SCREEN ? 1536 : 2048;
+export const TEXTURE_SIZE = COMPACT_SCREEN ? 1280 : 1536;
 export const COMPACT_TEXTURES = COMPACT_SCREEN;
 const PAPER = '#e4ddcf';
 const PAPER_HATCH = 'rgba(19, 37, 31, 0.06)';

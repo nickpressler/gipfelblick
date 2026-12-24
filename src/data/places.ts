@@ -15,7 +15,7 @@ export const DEFAULT_PLACE_ID = 'zugspitze';
 /**
  * A hand-picked set of places across Bavaria. Coordinates are WGS84.
  * A small view offset keeps border locations (like the Zugspitze) comfortably
- * inside the Bavarian data window. Offsets are meters for the default 4 km view.
+ * inside the Bavarian data window. Offsets are meters for the default 8 km view.
  */
 export const PLACES: Place[] = [
   // ——— Mountains ———

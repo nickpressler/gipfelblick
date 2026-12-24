@@ -1,4 +1,4 @@
-import type { AreaPreset, Place } from '../types';
+import { AREA_HALF_METERS, type AreaPreset, type Place } from '../types';
 
 export function formatMeters(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -23,7 +23,7 @@ export function placeIdentity(place: Place): string {
 
 /** Identity of a terrain request, including area size. */
 export function placeFetchKey(place: Place, area: AreaPreset): string {
-  return `${placeIdentity(place)}|${area}`;
+  return `${placeIdentity(place)}|${area}|${AREA_HALF_METERS[area]}`;
 }
 
 export function niceTime(date: Date): string {

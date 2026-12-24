@@ -294,7 +294,7 @@ export function Stage({
   const canvasLabel =
     status === 'loading' && !terrain
       ? `3D terrain viewer. Loading ${place.name}.`
-      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Click the ground to move the orbit point and the rendered area there. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view.`;
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Hold the ground to move the orbit point and the rendered area there. Click the ground to read a height. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view.`;
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
@@ -666,7 +666,7 @@ export function Stage({
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
-              <span>Click the ground to move the orbit point and area there · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
+              <span>Hold the ground to move the orbit point and area there · Click to read a height · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
             </div>
           )}
 

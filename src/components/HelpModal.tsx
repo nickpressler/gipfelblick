@@ -53,12 +53,13 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <h3>Read heights and go 3D</h3>
               <p>
                 Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
-                <strong>3D</strong> to lift the land under the pin. In 3D, click the ground to move
-                the point you spin around and to load the land around that spot. Drag to spin,
-                scroll or pinch to zoom right in close, and double-click a spot to zoom to it. Press{' '}
-                <strong>Map</strong> to go back. Use <strong>Measure</strong> on the map to click a
-                spot, a line or a shape and read its height, distance, climb, height profile or
-                area.
+                <strong>3D</strong> to lift the land around the middle of the 2D map. In 3D, click
+                or tap the ground to read its height. Hold the ground to move the point you spin
+                around and to load the land around that spot. Drag to spin, scroll or pinch to zoom
+                right in close, and double-click or double-tap a spot to zoom to it. Zooming never
+                moves the land. Press <strong>Map</strong> to go back. Use <strong>Measure</strong>{' '}
+                on the map to click a spot, a line or a shape and read its height, distance, climb,
+                height profile or area.
               </p>
             </div>
           </li>
@@ -171,7 +172,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <p>
               A downloaded area keeps the official heights and the aerial, LiDAR and historical
               images of one map section on your device. Its 2D map, height colours and 3D land
-              then open faster later and work offline.
+              then open faster later and work offline. The 3D land shows a wide window of 5, 8 or
+              12 km across, so hills stay in view while you spin, tilt and zoom.
               In 3D, <strong>Natural</strong> shows heights at true scale. <strong>Clear</strong>{' '}
               stretches them ×1.6 and <strong>Bold</strong> ×2.5, so slopes are easier to see. Beige
               areas lie outside Bavaria, where the official data stops.

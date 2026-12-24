@@ -14,10 +14,9 @@ const MIN_POLAR = 0.24;
 const MAX_POLAR = 1.38;
 const MARKER_LIME = 0xd9f36b;
 const MARKER_CLAY = 0xffb26b;
-// When the centre of the view moves this far from the middle of the rendered land (22% of the
-// area), load the land around the new centre so the 3D view always renders around it.
-const FOLLOW_THRESHOLD = 0.22 * WORLD;
-const FOLLOW_DELAY = 420;
+// Press and hold the ground to move the orbit point and the rendered area there.
+const HOLD_MS = 520;
+const HOLD_SLOP = 8;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -143,10 +142,9 @@ export class TerrainScene {
   private rise: RiseAnimation | null = null;
   private pointerDown: { x: number; y: number; t: number; id: number } | null = null;
   private lastClick: { x: number; y: number; t: number } | null = null;
-  private recenterTimer: number | null = null;
-  private pendingRecenter: { lat: number; lon: number; height: number } | null = null;
-  private followTimer: number | null = null;
-  private lastFollowAt = 0;
+  private holdTimer: number | null = null;
+  private holdFired = false;
+  private activePointers = new Set<number>();
   private resizeObserver: ResizeObserver;
   private reducedMotion: boolean;
   private lastAzimuth = 9999;
@@ -258,6 +256,7 @@ export class TerrainScene {
     this.scene.add(this.probeMarker);
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
+    canvas.addEventListener('pointermove', this.onPointerMove);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('contextmenu', this.onContextMenu);
@@ -277,7 +276,7 @@ export class TerrainScene {
     const hadTerrain = !!this.payload;
     const samePlace = hadTerrain && this.payload?.placeKey === payload.placeKey;
     this.payload = payload;
-    this.cancelPendingRecenter();
+    this.cancelHold();
 
     this.clearProbeInternal();
     this.clearMeshes();
@@ -419,11 +418,12 @@ export class TerrainScene {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.cancelPendingRecenter();
+    this.cancelHold();
     cancelAnimationFrame(this.raf);
     this.resizeObserver.disconnect();
     const canvas = this.renderer.domElement;
     canvas.removeEventListener('pointerdown', this.onPointerDown);
+    canvas.removeEventListener('pointermove', this.onPointerMove);
     canvas.removeEventListener('pointerup', this.onPointerUp);
     canvas.removeEventListener('pointercancel', this.onPointerCancel);
     canvas.removeEventListener('contextmenu', this.onContextMenu);
@@ -1050,41 +1050,77 @@ export class TerrainScene {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    this.activePointers.add(e.pointerId);
+    // A second finger means pinch or twist, not a hold.
+    if (this.activePointers.size > 1) {
+      this.cancelHold();
+      this.pointerDown = null;
+      return;
+    }
     this.pointerDown = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+    this.holdFired = false;
+    this.cancelHold();
+    const id = e.pointerId;
+    const x = e.clientX;
+    const y = e.clientY;
+    this.holdTimer = window.setTimeout(() => {
+      this.holdTimer = null;
+      const down = this.pointerDown;
+      if (!down || down.id !== id || this.holdFired) return;
+      this.fireHold(x, y);
+    }, HOLD_MS);
+  };
+
+  private onPointerMove = (e: PointerEvent): void => {
+    const down = this.pointerDown;
+    if (!down || down.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > HOLD_SLOP) this.cancelHold();
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    this.cancelHold();
     const down = this.pointerDown;
+    const held = this.holdFired && down?.id === e.pointerId;
     this.pointerDown = null;
+    this.holdFired = false;
+    // A hold already moved the orbit point; do not read it as a click too.
+    if (held) return;
     if (!down || down.id !== e.pointerId || e.button !== 0) return;
     const dx = e.clientX - down.x;
     const dy = e.clientY - down.y;
     const moved = Math.sqrt(dx * dx + dy * dy);
     const elapsed = performance.now() - down.t;
-    if (moved > 7 || elapsed > 600) return;
+    if (moved > HOLD_SLOP || elapsed > 600) return;
     const now = performance.now();
     const last = this.lastClick;
     const double =
       last !== null && now - last.t < 360 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
     if (double) {
       this.lastClick = null;
-      this.cancelPendingRecenter();
       this.pickAtClient(e.clientX, e.clientY);
       this.focusAtClient(e.clientX, e.clientY);
       return;
     }
+    // One click only marks the spot and reads its height. Zooming never moves the land.
     this.lastClick = { x: e.clientX, y: e.clientY, t: now };
     this.pickAtClient(e.clientX, e.clientY);
-    this.scheduleRecenter();
   };
 
   /**
-   * Move the orbit point to the spot just clicked, keep the view direction, and ask for the
-   * rendered area to move there. The request waits a moment so a double-click can zoom first.
+   * A press and hold on the ground: mark the spot, move the orbit point there and keep the view
+   * direction. The rendered land is then loaded around this spot.
    */
-  private scheduleRecenter(): void {
+  private fireHold(clientX: number, clientY: number): void {
+    if (this.disposed || !this.payload) return;
+    this.holdFired = true;
+    this.lastClick = null;
+    this.cancelFly();
+    if (this.rise) return;
+    this.pickAtClient(clientX, clientY);
     const probe = this.probeData;
-    if (!this.payload || !probe) return;
+    if (!probe) return;
+    this.holdFired = true;
     const target = this.controls.target;
     const dx = probe.world.x - target.x;
     const dy = probe.world.y - target.y;
@@ -1097,60 +1133,19 @@ export class TerrainScene {
     this.controls.update();
     this.dirty = true;
     this.callbacks.onUserInteract();
-
-    this.cancelFollow();
-    this.lastFollowAt = performance.now();
-    this.pendingRecenter = { lat: probe.lat, lon: probe.lon, height: probe.height };
-    if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
-    this.recenterTimer = window.setTimeout(() => {
-      this.recenterTimer = null;
-      const info = this.pendingRecenter;
-      this.pendingRecenter = null;
-      if (info) this.callbacks.onRecenter?.(info);
-    }, 260);
+    this.callbacks.onRecenter?.({ lat: probe.lat, lon: probe.lon, height: probe.height });
   }
 
-  /** After the camera settles, check whether the view centre left the rendered land. */
-  private scheduleFollowCheck(): void {
-    if (this.followTimer != null) window.clearTimeout(this.followTimer);
-    this.followTimer = window.setTimeout(() => {
-      this.followTimer = null;
-      this.checkFollow();
-    }, FOLLOW_DELAY);
+  private cancelHold(): void {
+    if (this.holdTimer != null) window.clearTimeout(this.holdTimer);
+    this.holdTimer = null;
   }
 
-  private checkFollow(): void {
-    if (this.disposed || !this.payload || this.rise || this.cameraFly || this.pointerDown) return;
-    const target = this.controls.target;
-    if (Math.hypot(target.x, target.z) < FOLLOW_THRESHOLD) return;
-    // Do not ask again while a recenter request is still loading.
-    if (performance.now() - this.lastFollowAt < 1000) return;
-    const heights = this.payload.heights;
-    const x = clamp(target.x, -HALF, HALF);
-    const z = clamp(target.z, -HALF, HALF);
-    const easting = heights.bounds.minE + ((x + HALF) / WORLD) * heights.bounds.areaMeters;
-    const northing = heights.bounds.maxN - ((z + HALF) / WORLD) * heights.bounds.areaMeters;
-    const ll = utm32ToLonLat(easting, northing);
-    const height = this.sampleHeightAtWorld(x, z).meters;
-    this.lastFollowAt = performance.now();
-    this.callbacks.onUserInteract();
-    this.callbacks.onRecenter?.({ lat: ll.lat, lon: ll.lon, height });
-  }
-
-  private cancelFollow(): void {
-    if (this.followTimer != null) window.clearTimeout(this.followTimer);
-    this.followTimer = null;
-  }
-
-  private cancelPendingRecenter(): void {
-    if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
-    this.recenterTimer = null;
-    this.pendingRecenter = null;
-    this.cancelFollow();
-  }
-
-  private onPointerCancel = (): void => {
-    this.pointerDown = null;
+  private onPointerCancel = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    this.cancelHold();
+    if (this.pointerDown?.id === e.pointerId) this.pointerDown = null;
+    this.holdFired = false;
   };
 
   private onContextMenu = (e: Event): void => {
@@ -1164,7 +1159,6 @@ export class TerrainScene {
 
   private onControlsChange = (): void => {
     this.dirty = true;
-    if (this.payload && !this.cameraFly && !this.rise) this.scheduleFollowCheck();
   };
 
   // ——— Frame loop ———
@@ -1197,7 +1191,6 @@ export class TerrainScene {
         this.cameraFly = null;
         flyActive = false;
         this.controls.update(dt);
-        this.scheduleFollowCheck();
       }
       if (this.keepCameraClear()) needs = true;
     }

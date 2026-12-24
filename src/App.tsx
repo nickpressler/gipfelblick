@@ -742,14 +742,14 @@ export function App() {
     setColors(next);
   }, []);
 
-  /** A click in 3D moved the orbit point: move the rendered area to that spot too. */
+  /** A press and hold in 3D moved the orbit point: move the rendered area to that spot too. */
   const handle3dRecenter = useCallback(
     (info: { lat: number; lon: number; height: number }) => {
       if (!isInBavariaBBox(info.lat, info.lon)) return;
       const cur = placeRef.current;
       const dLat = (info.lat - cur.lat) * 111320;
       const dLon = (info.lon - cur.lon) * 111320 * Math.cos((cur.lat * Math.PI) / 180);
-      // A click on the middle of the view changes nothing.
+      // A hold on the middle of the view changes nothing.
       if (Math.hypot(dLat, dLon) < 20) return;
       const base: Place = {
         id: `pin-${info.lat.toFixed(5)}-${info.lon.toFixed(5)}`,
@@ -758,7 +758,7 @@ export function App() {
         lon: info.lon,
         category: 'pin',
         region: 'Bavaria',
-        description: 'A spot you picked in 3D. The rendered land is now centred on this spot.',
+        description: 'A spot you marked in 3D by holding the ground. The rendered land is now centred on this spot.',
         knownHeight: Math.round(info.height),
         source: 'map',
       };
@@ -776,7 +776,7 @@ export function App() {
                   ...prev,
                   name: `Near ${info2.placeName}`,
                   region: info2.county || 'Bavaria',
-                  description: `A spot you picked in 3D near ${info2.placeName}. The rendered land is now centred on this spot.`,
+                  description: `A spot you marked in 3D near ${info2.placeName}. The rendered land is now centred on this spot.`,
                 }
               : prev,
           );
@@ -839,9 +839,60 @@ export function App() {
           setCompare(null);
           showToast('Compare works on the 2D map. It is off in 3D.', 'info');
         }
+        // Build the 3D land around the point in the middle of the 2D map.
+        const viewport = mapViewportRef.current;
+        const cur = placeRef.current;
+        if (viewport) {
+          const dLat = (viewport.lat - cur.lat) * 111320;
+          const dLon = (viewport.lon - cur.lon) * 111320 * Math.cos((cur.lat * Math.PI) / 180);
+          if (Math.hypot(dLat, dLon) > 60) {
+            const lat = viewport.lat;
+            const lon = viewport.lon;
+            setProbe(null);
+            setPlace({
+              id: `pin-${lat.toFixed(5)}-${lon.toFixed(5)}`,
+              name: 'Dropped pin',
+              lat,
+              lon,
+              category: 'pin',
+              region: 'Bavaria',
+              description: 'The middle of the 2D map. The 3D land is built around this spot.',
+              source: 'map',
+            });
+            reverseAbortRef.current?.abort();
+            const controller = new AbortController();
+            reverseAbortRef.current = controller;
+            reverseGeocode(lat, lon, controller.signal)
+              .then((info) => {
+                if (!info || controller.signal.aborted) return;
+                setPlace((prev) =>
+                  prev.source === 'map' && prev.lat === lat && prev.lon === lon
+                    ? {
+                        ...prev,
+                        name: `Near ${info.placeName}`,
+                        region: info.county || 'Bavaria',
+                        description: `The middle of the 2D map, near ${info.placeName}. The 3D land is built around this spot.`,
+                      }
+                    : prev,
+                );
+              })
+              .catch(() => {
+                // Keep the friendly "Dropped pin" name if reverse search is unavailable.
+              });
+          }
+        }
         setView3d(true);
         return;
       }
+      // Back on the 2D map: show the spot where the 3D view ended.
+      const cur = placeRef.current;
+      flySeq.current += 1;
+      setFlyRequest({
+        lon: cur.lon,
+        lat: cur.lat,
+        zoom: mapViewportRef.current?.zoom ?? 12,
+        token: flySeq.current,
+      });
       setView3d(false);
       setProbe(null);
       setErrorMessage(null);

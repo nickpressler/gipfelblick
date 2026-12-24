@@ -42,7 +42,7 @@ const BATCH_SIZE = 500;
 const BATCH_WORKERS = 10;
 const MIN_SPLIT_SIZE = 100;
 const MAX_SPLIT_DEPTH = 4;
-// The WMS images match TEXTURE_SIZE: 2048 px on tablets/desktops, 1536 px on phones.
+// The WMS images match TEXTURE_SIZE: 1536 px on larger screens, 1280 px on phones.
 const WMS_SIZE = TEXTURE_SIZE;
 // Each payload holds several large textures, so keep only a small memory cache.
 const MAX_CACHE = COMPACT_TEXTURES ? 1 : 2;

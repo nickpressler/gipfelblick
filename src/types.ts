@@ -15,9 +15,9 @@ export interface Place {
   knownHeight?: number;
   featured?: boolean;
   featuredRank?: number;
-  /** Meters east of the selected point for the default 4 km view. Scales with area. */
+  /** Meters east of the selected point for the default 8 km view. Scales with area. */
   offsetE?: number;
-  /** Meters north of the selected point for the default 4 km view. Scales with area. */
+  /** Meters north of the selected point for the default 8 km view. Scales with area. */
   offsetN?: number;
   source?: PlaceSource;
 }
@@ -37,15 +37,15 @@ export interface CompareState {
 }
 
 export const AREA_HALF_METERS: Record<AreaPreset, number> = {
-  wide: 3000,
-  balanced: 2000,
-  close: 1200,
+  wide: 6000,
+  balanced: 4000,
+  close: 2500,
 };
 
 export const AREA_LABEL: Record<AreaPreset, string> = {
-  wide: '6 × 6 km',
-  balanced: '4 × 4 km',
-  close: '2.4 × 2.4 km',
+  wide: '12 × 12 km',
+  balanced: '8 × 8 km',
+  close: '5 × 5 km',
 };
 
 export const AREA_SHORT: Record<AreaPreset, string> = {

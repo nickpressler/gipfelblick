@@ -192,7 +192,7 @@ export function ViewSettings({
               </button>
             ))}
           </div>
-          <p className="vs-note">A {AREA_LABEL[area]} window of Bavaria.</p>
+          <p className="vs-note">{AREA_LABEL[area]} of Bavaria, around the place or the middle of the 2D map.</p>
         </section>
       )}
 
