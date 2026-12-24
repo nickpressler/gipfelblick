@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookmarkPlus } from 'lucide-react';
+import { BookmarkPlus, Download } from 'lucide-react';
 import {
   DEFAULT_PROJECT_NAME,
   MAX_NAME_LENGTH,
@@ -11,27 +11,48 @@ import {
 import { Modal, ModalClose } from './Modal';
 import { NEW_PROJECT, ProjectPicker } from './ProjectPicker';
 
-interface SaveMeasurementModalProps {
+export type SaveArtifactKind = 'measure' | 'compare';
+
+interface SaveArtifactModalProps {
   open: boolean;
+  kind: SaveArtifactKind;
   defaultName: string;
   projects: Project[];
   onClose(): void;
-  onSave(name: string, target: ProjectTarget): void;
+  onSave(name: string, target: ProjectTarget, download: boolean): void;
 }
 
-/** Ask for a name and a project before a measurement is saved. */
-export function SaveMeasurementModal({
+const COPY: Record<SaveArtifactKind, { title: string; lede: string; placeholder: string; fallback: string }> = {
+  measure: {
+    title: 'Save this measurement',
+    lede: 'Keep it in a project so you can open it again later. You can copy a link to share it from Projects, or with the Link button.',
+    placeholder: 'Name this measurement',
+    fallback: 'Saved measurement',
+  },
+  compare: {
+    title: 'Save this map comparison',
+    lede: 'Keep these two map types side by side so you can reopen the same comparison later. You can copy a link to share it from Projects.',
+    placeholder: 'Name this comparison',
+    fallback: 'Saved comparison',
+  },
+};
+
+/** Ask for a name and a project before a measurement or map comparison is saved. */
+export function SaveArtifactModal({
   open,
+  kind,
   defaultName,
   projects,
   onClose,
   onSave,
-}: SaveMeasurementModalProps) {
+}: SaveArtifactModalProps) {
   const [name, setName] = useState(defaultName);
   const [selectedId, setSelectedId] = useState('');
   const [newName, setNewName] = useState(DEFAULT_PROJECT_NAME);
+  const [download, setDownload] = useState(true);
   const projectsRef = useRef(projects);
   projectsRef.current = projects;
+  const copy = COPY[kind];
 
   // Start fresh each time the window opens.
   useEffect(() => {
@@ -39,6 +60,7 @@ export function SaveMeasurementModal({
     setName(defaultName);
     setSelectedId(defaultProjectId(projectsRef.current));
     setNewName(DEFAULT_PROJECT_NAME);
+    setDownload(true);
   }, [open, defaultName]);
 
   const creating = projects.length === 0 || selectedId === NEW_PROJECT;
@@ -50,19 +72,16 @@ export function SaveMeasurementModal({
     const target: ProjectTarget = creating
       ? { newProjectName: sanitizeName(newName, DEFAULT_PROJECT_NAME) }
       : { projectId: selectedId };
-    onSave(sanitizeName(name, 'Saved measurement'), target);
+    onSave(sanitizeName(name, copy.fallback), target, download);
   };
 
   return (
-    <Modal open={open} onClose={onClose} label="Save measurement" size="sm">
+    <Modal open={open} onClose={onClose} label={copy.title} size="sm">
       <ModalClose onClose={onClose} autoFocus={false} />
       <form className="modal-scroll pj-form-modal" onSubmit={handleSubmit}>
-        <p className="modal-eyebrow">Projects</p>
-        <h2 className="modal-title modal-title--small">Save this measurement</h2>
-        <p className="modal-lede modal-lede--small">
-          Keep it in a project so you can open it again later. You can copy a link to share it from
-          Projects, or with the Link button.
-        </p>
+        <p className="modal-eyebrow">Projects · Artifact</p>
+        <h2 className="modal-title modal-title--small">{copy.title}</h2>
+        <p className="modal-lede modal-lede--small">{copy.lede}</p>
         <label className="pj-field" htmlFor="save-measure-name">
           <span>Name</span>
           <input
@@ -70,7 +89,7 @@ export function SaveMeasurementModal({
             type="text"
             value={name}
             maxLength={MAX_NAME_LENGTH}
-            placeholder="Name this measurement"
+            placeholder={copy.placeholder}
             autoComplete="off"
             data-autofocus
             onChange={(e) => setName(e.target.value)}
@@ -84,6 +103,24 @@ export function SaveMeasurementModal({
           onNewName={setNewName}
           idPrefix="save-measure"
         />
+        <label className="pj-check" htmlFor="save-measure-download">
+          <input
+            id="save-measure-download"
+            type="checkbox"
+            checked={download}
+            onChange={(e) => setDownload(e.target.checked)}
+          />
+          <span>
+            <strong>
+              <Download size={12} aria-hidden="true" style={{ verticalAlign: '-1px', marginRight: 4 }} />
+              Download this area too
+            </strong>
+            <small>
+              Keeps the official heights and the 3D images (aerial, LiDAR, historical) of this
+              map section on this device. Its 3D land opens faster later and works offline.
+            </small>
+          </span>
+        </label>
         <div className="modal-actions pj-actions">
           <button type="button" className="btn-quiet" onClick={onClose}>
             Cancel

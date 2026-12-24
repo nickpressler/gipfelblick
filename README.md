@@ -4,19 +4,26 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 
 **Live app:** https://gipfelblick.pages.dev
 
-- **2D map first**: pan and zoom freely over all of Bavaria, with official WMS map tiles
+- **2D map first**: pan and zoom freely over all of Bavaria, with official WMS map tiles and
+  city labels like a common map app
 - **3D toggle** when you want to tilt, spin and lift the land, with close zoom towards the
-  pointer and double-click to zoom to a spot
-- **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps
-- **Height colours**: one colour ramp with contour lines and height labels, the same in every
-  mode, as a layer you can turn on or off over any surface on the 2D map, and on the 3D land
-  (there the LiDAR hillshade adds depth; turn the colours off to pick another 3D surface)
-- **Modes**: Explore, Relic hunting (LiDAR relief with height colours, close zoom) and Hiking
-  (summit markers from OpenStreetMap)
+  pointer and double-click to zoom to a spot. Click the ground to move the orbit point and the
+  rendered area to that spot.
+- **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool and
+  summit marker is always there.
+- **Compare**: pull a divider left or right to compare two map types of the same place side by
+  side (for example LiDAR relief and aerial photo)
+- **Height colours**: one colour ramp with contour lines and height labels, as a layer you can
+  turn on or off over any surface on the 2D map, and on the 3D land (there the LiDAR hillshade
+  adds depth; turn the colours off to pick another 3D surface)
 - **Measure tool**: a spot height, distance with climb, descent and height profile, or area and
   edge length
-- **Projects and sharing**: save views and measurements in named projects (stored in the
-  browser), reopen them, and copy a link that reopens the map with the measurement or view shown
+- **Projects and artifacts**: save a location, a measurement or a map comparison as an artifact
+  in named projects (stored in the browser). The left sidebar shows your projects and artifacts
+  for one-click reopening. Copy a link that reopens the map with the artifact shown.
+- **Downloaded map sections**: keep the official heights and 3D images of the current section in
+  the browser so its 3D land opens faster later and works offline; saving an artifact offers
+  this download right away
 - Heights from the official 1 m terrain model (DGM1)
 - Place search from OpenStreetMap (Photon)
 - Installable as an app (PWA). No account and no API key.
@@ -45,13 +52,17 @@ The static site goes to `dist/`.
 - A pin height is a single 1-point helper request (about 1 s).
 - 3D loads only when you switch it on: heights use 19 batches of 500 points with 10 in flight (two
   rounds, about 1.5 s), and only the texture that is shown is built: the height colours get the
-  official relief image, and a base surface is built only when the colours are off. Other surfaces
-  are fetched on demand when you switch to them.
+  official relief image, and a base surface is built only when the colours are off. The aerial
+  photo is fetched as four smaller tiles in parallel and stitched together. Other surfaces are
+  fetched on demand when you switch to them.
+- Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid and
+  the aerial, LiDAR and historical JPEGs of one place and area size. When a 3D view opens for a
+  downloaded area, it builds from that store with no network request.
 - Measure profiles sample 32 points along the line in a single helper request. A single measured
   spot uses one point.
-- Projects, saved measurements and the link format are plain browser state and URL parameters
-  (`ml=d,lat,lon,…` for a measurement, `mn` for its name, `vc` and `zoom` for a saved map view);
-  no account or server is involved.
+- Projects and artifacts use plain browser state, and the link format uses URL parameters
+  (`ml=d,lat,lon,…` for a measurement, `mn` for its name, `cmp=lidar,aerial` for a map
+  comparison, `vc` and `zoom` for a saved map view); no account or server is involved.
 
 ## Put it online (Cloudflare)
 

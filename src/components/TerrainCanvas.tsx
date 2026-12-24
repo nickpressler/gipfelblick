@@ -14,6 +14,8 @@ import { TerrainScene } from '../lib/threeScene';
 
 export interface TerrainCanvasHandle {
   clearProbe(): void;
+  /** Keep the camera where it is when the next terrain arrives (used after a click in 3D). */
+  keepViewOnNextTerrain(): void;
 }
 
 interface TerrainCanvasProps {
@@ -28,6 +30,7 @@ interface TerrainCanvasProps {
   probeLabelRef: RefObject<HTMLDivElement | null>;
   ariaLabel: string;
   onProbe(probe: ProbeInfo | null): void;
+  onRecenter(info: { lat: number; lon: number; height: number }): void;
   onOutsidePick(): void;
   onUserInteract(): void;
   onAzimuth(angle: number): void;
@@ -48,6 +51,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     probeLabelRef,
     ariaLabel,
     onProbe,
+    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -60,10 +64,12 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   const viewportRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<TerrainScene | null>(null);
+  const keepNextRef = useRef(0);
   const [failed, setFailed] = useState(false);
 
   const callbacksRef = useRef({
     onProbe,
+    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -73,6 +79,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   });
   callbacksRef.current = {
     onProbe,
+    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -88,6 +95,9 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     ref,
     () => ({
       clearProbe: () => sceneRef.current?.clearProbe(),
+      keepViewOnNextTerrain: () => {
+        keepNextRef.current = performance.now();
+      },
     }),
     [],
   );
@@ -99,6 +109,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     try {
       scene = new TerrainScene(mount, {
         onProbe: (probe) => callbacksRef.current.onProbe(probe),
+        onRecenter: (info) => callbacksRef.current.onRecenter(info),
         onOutsidePick: () => callbacksRef.current.onOutsidePick(),
         onUserInteract: () => callbacksRef.current.onUserInteract(),
         onAzimuth: (angle) => callbacksRef.current.onAzimuth(angle),
@@ -122,7 +133,12 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   }, []);
 
   useEffect(() => {
-    if (terrain) sceneRef.current?.setTerrain(terrain);
+    if (!terrain) return;
+    const stamped = keepNextRef.current;
+    keepNextRef.current = 0;
+    // Only honour the request for a moment, so an unrelated later load does not reuse it.
+    const keepView = stamped > 0 && performance.now() - stamped < 8000;
+    sceneRef.current?.setTerrain(terrain, keepView);
   }, [terrain]);
 
   useEffect(() => {

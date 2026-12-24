@@ -1,27 +1,27 @@
 import { useState } from 'react';
 import {
   ArrowRight,
+  Box,
   Check,
-  ChevronDown,
   ChevronRight,
-  Dices,
+  Columns2,
   FolderHeart,
   List,
   LocateFixed,
   LoaderCircle,
   Map as MapIcon,
-  MousePointerClick,
-  X,
+  MapPin,
+  Ruler,
 } from 'lucide-react';
 import type { Category, Place } from '../types';
 import {
   CATEGORY_META,
-  FEATURED_PLACES,
   MAJOR_CATEGORIES,
   PLACES,
   placesInCategory,
 } from '../data/places';
 import { formatMeters } from '../lib/format';
+import { artifactKind, itemSummary, type Project, type ProjectItem } from '../lib/projects';
 import { CategoryIcon } from './CategoryIcon';
 import { LocatorMap } from './LocatorMap';
 import { LogoMark } from './Logo';
@@ -31,21 +31,20 @@ interface SidebarProps {
   isMobileUi: boolean;
   place: Place;
   locating: boolean;
+  projects: Project[];
   onSelectPlace(place: Place): void;
   onOpenLibrary(): void;
   onOpenData(): void;
   onNearMe(): void;
-  onSurprise(): void;
   onMapPick(lat: number, lon: number): void;
-  savedCount: number;
   onOpenProjects(): void;
+  onOpenItem(item: ProjectItem): void;
 }
 
 type MobileTab = 'places' | 'map';
-type MobileFilter = 'start' | 'all' | Exclude<Category, 'pin'>;
+type MobileFilter = 'all' | Exclude<Category, 'pin'>;
 
 const MOBILE_FILTERS: Array<{ id: MobileFilter; label: string }> = [
-  { id: 'start', label: 'Start here' },
   { id: 'all', label: 'All' },
   ...MAJOR_CATEGORIES.map((category) => ({
     id: category as MobileFilter,
@@ -53,7 +52,7 @@ const MOBILE_FILTERS: Array<{ id: MobileFilter; label: string }> = [
   })),
 ];
 
-function quickActions(locating: boolean, onNearMe: () => void, onSurprise: () => void) {
+function quickActions(locating: boolean, onNearMe: () => void) {
   return (
     <div className="quick-row">
       <button
@@ -70,10 +69,6 @@ function quickActions(locating: boolean, onNearMe: () => void, onSurprise: () =>
         )}
         <span>{locating ? 'Finding you…' : 'Near me'}</span>
       </button>
-      <button type="button" className="quick-btn" onClick={onSurprise} aria-label="Take me to a random place">
-        <Dices size={17} aria-hidden="true" />
-        <span>Surprise me</span>
-      </button>
     </div>
   );
 }
@@ -84,8 +79,8 @@ function projectsButton(savedCount: number, onOpenProjects: () => void) {
       type="button"
       className="projects-btn"
       onClick={onOpenProjects}
-      aria-label="Open projects: saved places and measurements"
-      title="Saved places and measurements"
+      aria-label="Open projects: saved artifacts"
+      title="Projects and saved artifacts"
     >
       <span className="projects-btn__icon" aria-hidden="true">
         <FolderHeart size={17} />
@@ -94,10 +89,10 @@ function projectsButton(savedCount: number, onOpenProjects: () => void) {
         <strong>Projects</strong>
         <small>
           {savedCount === 0
-            ? 'Save places and measurements'
+            ? 'Save locations, measurements and comparisons'
             : savedCount === 1
-              ? '1 saved item'
-              : `${savedCount} saved items`}
+              ? '1 artifact'
+              : `${savedCount} artifacts`}
         </small>
       </span>
       <ChevronRight size={16} aria-hidden="true" />
@@ -105,8 +100,83 @@ function projectsButton(savedCount: number, onOpenProjects: () => void) {
   );
 }
 
+function ArtifactIcon({ item }: { item: ProjectItem }) {
+  const kind = artifactKind(item);
+  if (kind === 'measure') return <Ruler size={14} aria-hidden="true" />;
+  if (kind === 'compare') return <Columns2 size={14} aria-hidden="true" />;
+  if (item.view.view3d) return <Box size={14} aria-hidden="true" />;
+  return <MapPin size={14} aria-hidden="true" />;
+}
+
+function ArtifactOverview({
+  projects,
+  onOpenItem,
+  onOpenProjects,
+}: {
+  projects: Project[];
+  onOpenItem(item: ProjectItem): void;
+  onOpenProjects(): void;
+}) {
+  const savedCount = projects.reduce((sum, project) => sum + project.items.length, 0);
+  const withItems = projects.filter((project) => project.items.length > 0);
+  return (
+    <section className="artifacts-section" aria-label="Projects and artifacts">
+      <div className="section-heading">
+        <h2>Artifacts</h2>
+        <button type="button" className="text-link" onClick={onOpenProjects}>
+          Open projects
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+      {withItems.length === 0 ? (
+        <p className="artifacts-empty">
+          Your saved locations, measurements and map comparisons show here. Save one from the map or
+          from Projects.
+        </p>
+      ) : (
+        <div className="artifacts-list">
+          {withItems.map((project) => (
+            <div key={project.id} className="artifact-group">
+              <p className="artifact-group__name">
+                <FolderHeart size={13} aria-hidden="true" />
+                <span>{project.name}</span>
+              </p>
+              <ul>
+                {project.items.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="artifact-row"
+                      onClick={() => onOpenItem(item)}
+                      aria-label={`Open ${item.name}`}
+                      title={`${item.name} — ${itemSummary(item)}`}
+                    >
+                      <span
+                        className={`artifact-row__icon ${
+                          artifactKind(item) === 'measure' ? 'artifact-row__icon--measure' : ''
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <ArtifactIcon item={item} />
+                      </span>
+                      <span className="artifact-row__text">
+                        <strong>{item.name}</strong>
+                        <small>{itemSummary(item)}</small>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+      {projectsButton(savedCount, onOpenProjects)}
+    </section>
+  );
+}
+
 function mobileListFor(filter: MobileFilter): Place[] {
-  if (filter === 'start') return FEATURED_PLACES;
   if (filter === 'all') return PLACES;
   return placesInCategory(filter);
 }
@@ -115,18 +185,18 @@ export function Sidebar({
   isMobileUi,
   place,
   locating,
+  projects,
   onSelectPlace,
   onOpenLibrary,
   onOpenData,
   onNearMe,
-  onSurprise,
   onMapPick,
-  savedCount,
   onOpenProjects,
+  onOpenItem,
 }: SidebarProps) {
   const [mobileTab, setMobileTab] = useState<MobileTab>('places');
-  const [mobileFilter, setMobileFilter] = useState<MobileFilter>('start');
-  const [tipOpen, setTipOpen] = useState(true);
+  const [mobileFilter, setMobileFilter] = useState<MobileFilter>('all');
+  const savedCount = projects.reduce((sum, project) => sum + project.items.length, 0);
 
   if (isMobileUi) {
     const list = mobileListFor(mobileFilter);
@@ -136,17 +206,8 @@ export function Sidebar({
         <div className="sheet-handle" aria-hidden="true" />
         <div className="mobile-top">
           <SearchBox onSelect={onSelectPlace} />
-          {quickActions(locating, onNearMe, onSurprise)}
+          {quickActions(locating, onNearMe)}
           {projectsButton(savedCount, onOpenProjects)}
-          {tipOpen && mobileTab === 'places' && (
-            <div className="mobile-tip">
-              <MousePointerClick size={16} aria-hidden="true" />
-              <span>Tap the map to read a height. Switch 3D on to tilt and spin the land.</span>
-              <button type="button" onClick={() => setTipOpen(false)} aria-label="Hide tip">
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          )}
           <div className="mobile-tabs" role="tablist" aria-label="Browse places or pick on the map">
             <button
               type="button"
@@ -265,54 +326,15 @@ export function Sidebar({
       </section>
 
       <SearchBox onSelect={onSelectPlace} />
-      {quickActions(locating, onNearMe, onSurprise)}
-      {projectsButton(savedCount, onOpenProjects)}
+      {quickActions(locating, onNearMe)}
+      <div>
+        <button type="button" className="text-link" onClick={onOpenLibrary}>
+          All {PLACES.length} places
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
 
-      <section className="start-section">
-        <div className="section-heading">
-          <h2>Start here</h2>
-          <button type="button" className="text-link" onClick={onOpenLibrary}>
-            All {PLACES.length} places
-            <ArrowRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-        <div className="featured-grid">
-          {FEATURED_PLACES.slice(0, 4).map((item) => {
-            const selected = item.id === place.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`feature-card ${selected ? 'is-selected' : ''}`}
-                aria-pressed={selected}
-                onClick={() => onSelectPlace(item)}
-              >
-                <span className={`cat-tile tone-${item.category}`}>
-                  <CategoryIcon category={item.category} size={19} />
-                </span>
-                <span className="feature-card__text">
-                  <strong>{item.name}</strong>
-                  <small>
-                    {CATEGORY_META[item.category].label}
-                    {item.knownHeight != null ? ` · ${formatMeters(item.knownHeight)}` : ''}
-                  </small>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="map-section">
-        <div className="section-heading">
-          <h2>Or tap the map</h2>
-          <span className="section-note">
-            Any spot in Bavaria
-            <ChevronDown size={13} aria-hidden="true" />
-          </span>
-        </div>
-        <LocatorMap place={place} variant="mini" onPick={onMapPick} />
-      </section>
+      <ArtifactOverview projects={projects} onOpenItem={onOpenItem} onOpenProjects={onOpenProjects} />
 
       <footer className="sidebar-footer">
         <button type="button" className="credit-line" onClick={onOpenData}>

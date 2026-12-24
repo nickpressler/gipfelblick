@@ -1,6 +1,8 @@
 import {
   Check,
+  Download,
   Image as ImageIcon,
+  LoaderCircle,
   Palette,
   Pause,
   Play,
@@ -8,7 +10,7 @@ import {
   ScanLine,
   ScrollText,
 } from 'lucide-react';
-import type { AppMode, AreaPreset, ExagPreset, SurfaceStyle } from '../types';
+import type { AreaPreset, ExagPreset, SurfaceStyle } from '../types';
 import {
   AREA_LABEL,
   AREA_SHORT,
@@ -30,13 +32,15 @@ interface ViewSettingsProps {
   spin: boolean;
   /** Area, height strength and spin only apply to the 3D view. */
   is3d?: boolean;
-  mode?: AppMode;
+  areaDownloaded?: boolean;
+  areaDownloading?: boolean;
   onStyle(style: SurfaceStyle): void;
   onColors(colors: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
   onReset(): void;
+  onDownloadArea?(): void;
 }
 
 export function StyleGlyph({ style, size = 18 }: { style: SurfaceStyle; size?: number }) {
@@ -52,13 +56,15 @@ export function ViewSettings({
   exag,
   spin,
   is3d = true,
-  mode = 'explore',
+  areaDownloaded = false,
+  areaDownloading = false,
   onStyle,
   onColors,
   onArea,
   onExag,
   onSpin,
   onReset,
+  onDownloadArea,
 }: ViewSettingsProps) {
   // In 3D the height colours own the land texture, so a surface can only change while they are off.
   const surfacesLocked = is3d && colors;
@@ -124,81 +130,113 @@ export function ViewSettings({
           </span>
         </button>
         <p className="vs-note">
-          The same colours in every mode. On the 2D map they work over any surface; in 3D they use
-          the LiDAR hillshade underneath.
+          The same colours everywhere. On the 2D map they work over any surface; in 3D they use the
+          LiDAR hillshade underneath. While you compare two maps, the colours are off.
         </p>
       </section>
+
+      {onDownloadArea && (
+        <section className="vs-section" aria-label="Download this area">
+          <h3 className="vs-label">Download this area</h3>
+          <button
+            type="button"
+            className={`vs-action vs-action--wide ${areaDownloaded ? 'is-on' : ''}`}
+            onClick={onDownloadArea}
+            disabled={areaDownloading}
+            title="Keep this map section on this device for faster loading and offline use"
+          >
+            {areaDownloading ? (
+              <LoaderCircle size={15} className="spin" aria-hidden="true" />
+            ) : areaDownloaded ? (
+              <Check size={15} aria-hidden="true" />
+            ) : (
+              <Download size={15} aria-hidden="true" />
+            )}
+            <span>
+              {areaDownloading
+                ? 'Downloading area…'
+                : areaDownloaded
+                  ? `Downloaded · ${AREA_LABEL[area]}`
+                  : `Download this area · ${AREA_LABEL[area]}`}
+            </span>
+          </button>
+          <p className="vs-note">
+            {areaDownloaded
+              ? 'This map section is on this device. Its 3D land opens faster and works offline.'
+              : 'Keeps the official heights and the 3D images (aerial, LiDAR, historical) of this map section on this device. Its 3D land opens faster later and works offline.'}
+          </p>
+        </section>
+      )}
 
       {!is3d && (
         <p className="vs-note vs-note--map">
-          {mode === 'relic'
-            ? 'Relic hunting: LiDAR relief with height colours. Zoom close to spot old roads, walls and buildings, or switch the colours off to see the bare relief.'
-            : 'The 2D map follows your pan and zoom. Area size, height strength and spin apply when 3D is on.'}
+          The 2D map follows your pan and zoom. Area size, height strength and spin apply when 3D is
+          on.
         </p>
       )}
 
       {is3d && (
-      <section className="vs-section" role="group" aria-label="Area shown">
-        <h3 className="vs-label">Area shown</h3>
-        <div className="segmented">
-          {AREAS.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`seg-btn ${item === area ? 'is-selected' : ''}`}
-              aria-pressed={item === area}
-              title={AREA_LABEL[item]}
-              onClick={() => onArea(item)}
-            >
-              {AREA_SHORT[item]}
-            </button>
-          ))}
-        </div>
-        <p className="vs-note">A {AREA_LABEL[area]} window of Bavaria.</p>
-      </section>
+        <section className="vs-section" role="group" aria-label="Area shown">
+          <h3 className="vs-label">Area shown</h3>
+          <div className="segmented">
+            {AREAS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`seg-btn ${item === area ? 'is-selected' : ''}`}
+                aria-pressed={item === area}
+                title={AREA_LABEL[item]}
+                onClick={() => onArea(item)}
+              >
+                {AREA_SHORT[item]}
+              </button>
+            ))}
+          </div>
+          <p className="vs-note">A {AREA_LABEL[area]} window of Bavaria.</p>
+        </section>
       )}
 
       {is3d && (
-      <section className="vs-section" role="group" aria-label="Height strength">
-        <h3 className="vs-label">Height strength</h3>
-        <div className="segmented">
-          {EXAGS.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={`seg-btn ${item === exag ? 'is-selected' : ''}`}
-              aria-pressed={item === exag}
-              title={`Heights ×${EXAGGERATION[item]}`}
-              onClick={() => onExag(item)}
-            >
-              {EXAG_SHORT[item]}
-            </button>
-          ))}
-        </div>
-        <p className="vs-note">
-          {exag === 'natural'
-            ? 'Heights are shown at true scale.'
-            : `Heights are stretched ×${EXAGGERATION[exag]} so slopes are easier to see.`}
-        </p>
-      </section>
+        <section className="vs-section" role="group" aria-label="Height strength">
+          <h3 className="vs-label">Height strength</h3>
+          <div className="segmented">
+            {EXAGS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                className={`seg-btn ${item === exag ? 'is-selected' : ''}`}
+                aria-pressed={item === exag}
+                title={`Heights ×${EXAGGERATION[item]}`}
+                onClick={() => onExag(item)}
+              >
+                {EXAG_SHORT[item]}
+              </button>
+            ))}
+          </div>
+          <p className="vs-note">
+            {exag === 'natural'
+              ? 'Heights are shown at true scale.'
+              : `Heights are stretched ×${EXAGGERATION[exag]} so slopes are easier to see.`}
+          </p>
+        </section>
       )}
 
       {is3d && (
-      <div className="vs-actions">
-        <button type="button" className="vs-action" onClick={onReset}>
-          <RotateCcw size={15} aria-hidden="true" />
-          <span>Reset view</span>
-        </button>
-        <button
-          type="button"
-          className={`vs-action ${spin ? 'is-on' : ''}`}
-          aria-pressed={spin}
-          onClick={() => onSpin(!spin)}
-        >
-          {spin ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-          <span>{spin ? 'Pause spin' : 'Spin land'}</span>
-        </button>
-      </div>
+        <div className="vs-actions">
+          <button type="button" className="vs-action" onClick={onReset}>
+            <RotateCcw size={15} aria-hidden="true" />
+            <span>Reset view</span>
+          </button>
+          <button
+            type="button"
+            className={`vs-action ${spin ? 'is-on' : ''}`}
+            aria-pressed={spin}
+            onClick={() => onSpin(!spin)}
+          >
+            {spin ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+            <span>{spin ? 'Pause spin' : 'Spin land'}</span>
+          </button>
+        </div>
       )}
     </div>
   );

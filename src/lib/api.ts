@@ -21,6 +21,7 @@ import {
   buildHistoricTexture,
   buildLidarTexture,
 } from './terrainArt';
+import { getArea, putArea, type AreaRecord } from './areaCache';
 
 const HEIGHT_API = 'https://geoservices.bayern.de/bvvapi/od/hoehen';
 // Same-origin helper (Vite dev/preview server, Cloudflare Pages Function, or any own host).
@@ -61,6 +62,8 @@ export class DataServiceError extends Error {
 
 const terrainCache = new Map<string, TerrainPayload>();
 const pointHeightCache = new Map<string, number | null>();
+// Images of downloaded areas, kept in memory so switching surfaces needs no network.
+const offlineImages = new Map<string, AreaRecord['images']>();
 // After the first batch tells us there is no working same-origin helper, do not ask again.
 let sameOriginHelperUsable: boolean | null = null;
 
@@ -491,7 +494,7 @@ export async function fetchHeightGridForBounds(
   };
 }
 
-function buildWmsUrl(base: string, layer: string, bounds: GeoBounds): string {
+function buildWmsUrl(base: string, layer: string, bounds: GeoBounds, size = WMS_SIZE): string {
   const params = new URLSearchParams({
     SERVICE: 'WMS',
     VERSION: '1.3.0',
@@ -500,8 +503,8 @@ function buildWmsUrl(base: string, layer: string, bounds: GeoBounds): string {
     STYLES: '',
     CRS: 'EPSG:25832',
     BBOX: [bounds.minE, bounds.minN, bounds.maxE, bounds.maxN].map((v) => v.toFixed(2)).join(','),
-    WIDTH: String(WMS_SIZE),
-    HEIGHT: String(WMS_SIZE),
+    WIDTH: String(size),
+    HEIGHT: String(size),
     // JPEG keeps the large, high-resolution images small and fast. The area outside Bavaria
     // is replaced with paper in terrainArt, using the official height coverage.
     FORMAT: 'image/jpeg',
@@ -510,30 +513,85 @@ function buildWmsUrl(base: string, layer: string, bounds: GeoBounds): string {
   return `${base}?${params.toString()}`;
 }
 
+async function fetchWmsBlob(
+  base: string,
+  layer: string,
+  bounds: GeoBounds,
+  signal: AbortSignal | undefined,
+  size = WMS_SIZE,
+): Promise<Blob | null> {
+  try {
+    const res = await requestWithTimeout(buildWmsUrl(base, layer, bounds, size), {}, signal, 28000);
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.startsWith('image/')) return null;
+    return await res.blob();
+  } catch {
+    return null;
+  }
+}
+
 async function fetchWmsBitmap(
   base: string,
   layer: string,
   bounds: GeoBounds,
   signal: AbortSignal | undefined,
+  size = WMS_SIZE,
 ): Promise<ImageBitmap | null> {
+  const blob = await fetchWmsBlob(base, layer, bounds, signal, size);
+  if (!blob) return null;
   try {
-    const res = await requestWithTimeout(buildWmsUrl(base, layer, bounds), {}, signal, 28000);
-    if (!res.ok) return null;
-    const contentType = res.headers.get('content-type') ?? '';
-    if (!contentType.startsWith('image/')) return null;
-    const blob = await res.blob();
     return await createImageBitmap(blob);
   } catch {
     return null;
   }
 }
 
-async function fetchTerrain(
-  place: Place,
-  area: AreaPreset,
-  surface: TerrainSurface,
-  signal?: AbortSignal,
-): Promise<TerrainPayload> {
+/**
+ * Fetch the aerial photo as four smaller tiles in parallel and stitch them into one image.
+ * The total resolution matches a single large request, but the service answers much faster.
+ */
+async function fetchAerialBitmap(bounds: GeoBounds, signal: AbortSignal | undefined): Promise<ImageBitmap | null> {
+  const size = TEXTURE_SIZE;
+  const tile = Math.round(size / 2);
+  const midE = (bounds.minE + bounds.maxE) / 2;
+  const midN = (bounds.minN + bounds.maxN) / 2;
+  const areas: GeoBounds[] = [
+    { minE: bounds.minE, maxE: midE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
+    { minE: midE, maxE: bounds.maxE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
+    { minE: bounds.minE, maxE: midE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
+    { minE: midE, maxE: bounds.maxE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
+  ];
+  const bitmaps = await Promise.all(
+    areas.map((area) => fetchWmsBitmap(WMS_DOP20, 'by_dop20c', area, signal, tile)),
+  );
+  if (bitmaps.some((b) => !b)) {
+    for (const b of bitmaps) b?.close();
+    return null;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    for (const b of bitmaps) b?.close();
+    return null;
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  for (let i = 0; i < bitmaps.length; i++) {
+    const b = bitmaps[i]!;
+    ctx.drawImage(b, (i % 2) * tile, Math.floor(i / 2) * tile, tile, tile);
+    b.close();
+  }
+  try {
+    return await createImageBitmap(canvas);
+  } catch {
+    return null;
+  }
+}
+
+function boundsForArea(place: Place, area: AreaPreset): { pin: UTM; bounds: GeoBounds; half: number; viewE: number; viewN: number } {
   const pin = lonLatToUtm32(place.lon, place.lat);
   const half = AREA_HALF_METERS[area];
   const factor = half / 2000;
@@ -546,18 +604,32 @@ async function fetchTerrain(
     maxN: viewN + half,
     areaMeters: half * 2,
   };
+  return { pin, bounds, half, viewE, viewN };
+}
+
+function historicLayerFor(area: AreaPreset): string {
+  // Close-up views show the Uraufnahme parcel maps; wider views show the Positionsblätter.
+  return area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
+}
+
+async function fetchTerrain(
+  place: Place,
+  area: AreaPreset,
+  surface: TerrainSurface,
+  signal?: AbortSignal,
+): Promise<TerrainPayload> {
+  const { pin, bounds, half, viewE, viewN } = boundsForArea(place, area);
 
   // Fetch only the image layers the selected surface needs; the other surfaces are
-  // fetched on demand when the user switches to them.
+  // fetched on demand when the user switches to them. The aerial photo comes as four
+  // smaller tiles at once, which the official service answers faster.
   const heightPromise = fetchHeightGrid(pin, viewE, viewN, half, signal);
-  const dopPromise =
-    surface === 'aerial' ? fetchWmsBitmap(WMS_DOP20, 'by_dop20c', bounds, signal) : Promise.resolve(null);
+  const dopPromise = surface === 'aerial' ? fetchAerialBitmap(bounds, signal) : Promise.resolve(null);
   const reliefNeeded = surface === 'lidar' || surface === 'heights';
   const reliefPromise = reliefNeeded
     ? fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal)
     : Promise.resolve(null);
-  // Close-up views show the Uraufnahme parcel maps; wider views show the Positionsblätter.
-  const historicLayer = area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
+  const historicLayer = historicLayerFor(area);
   const historicPromise =
     surface === 'historic'
       ? fetchWmsBitmap(WMS_HISTORIC, historicLayer, bounds, signal)
@@ -603,7 +675,79 @@ async function fetchTerrain(
 
   return {
     placeKey: placeIdentity(place),
+    cacheKey: placeFetchKey(place, area),
     area,
+    heights,
+    textures,
+    surfaceFailed,
+  };
+}
+
+function rememberTerrain(key: string, payload: TerrainPayload): void {
+  terrainCache.set(key, payload);
+  while (terrainCache.size > MAX_CACHE) {
+    const oldestKey = terrainCache.keys().next().value as string | undefined;
+    if (oldestKey === undefined) break;
+    terrainCache.delete(oldestKey);
+  }
+}
+
+async function bitmapFromBlob(blob: Blob | null | undefined): Promise<ImageBitmap | null> {
+  if (!blob) return null;
+  try {
+    return await createImageBitmap(blob);
+  } catch {
+    return null;
+  }
+}
+
+/** Build a terrain payload from a downloaded area: official heights plus the image of one surface. */
+async function payloadFromDownload(
+  key: string,
+  record: AreaRecord,
+  surface: TerrainSurface,
+  signal?: AbortSignal,
+): Promise<TerrainPayload> {
+  const heights = record.heights;
+  const textures: TerrainTextures = {};
+  const surfaceFailed: Partial<Record<TerrainSurface, boolean>> = {};
+  const relief =
+    surface === 'lidar' || surface === 'heights' ? await bitmapFromBlob(record.images.lidar) : null;
+  if (surface === 'aerial') {
+    const dop = await bitmapFromBlob(record.images.aerial);
+    if (signal?.aborted) {
+      dop?.close();
+      relief?.close();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (dop) textures.aerial = buildAerialTexture(heights, dop);
+    else surfaceFailed.aerial = true;
+    dop?.close();
+  } else if (surface === 'lidar') {
+    if (relief) textures.lidar = buildLidarTexture(heights, relief);
+    else surfaceFailed.lidar = true;
+  } else if (surface === 'historic') {
+    const hist = await bitmapFromBlob(record.images.historic);
+    if (signal?.aborted) {
+      hist?.close();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (hist) textures.historic = buildHistoricTexture(heights, hist);
+    else surfaceFailed.historic = true;
+    hist?.close();
+  } else {
+    if (signal?.aborted) {
+      relief?.close();
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    textures.heights = buildHeightsTexture(heights, relief ?? null);
+  }
+  relief?.close();
+  return {
+    placeKey: record.placeKey,
+    cacheKey: key,
+    downloaded: true,
+    area: record.area,
     heights,
     textures,
     surfaceFailed,
@@ -625,13 +769,18 @@ export async function loadTerrain(
     return cached;
   }
 
-  const payload = await fetchTerrain(place, area, surface, signal);
-  terrainCache.set(key, payload);
-  while (terrainCache.size > MAX_CACHE) {
-    const oldestKey = terrainCache.keys().next().value as string | undefined;
-    if (oldestKey === undefined) break;
-    terrainCache.delete(oldestKey);
+  // A downloaded area opens without any network request.
+  const record = await getArea(key);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (record) {
+    offlineImages.set(key, record.images);
+    const offline = await payloadFromDownload(key, record, surface, signal);
+    rememberTerrain(key, offline);
+    return offline;
   }
+
+  const payload = await fetchTerrain(place, area, surface, signal);
+  rememberTerrain(key, payload);
   return payload;
 }
 
@@ -649,14 +798,17 @@ export async function ensureSurface(
   if (terrain.surfaceFailed?.[surface]) return false;
 
   const { heights } = terrain;
+  const saved = terrain.cacheKey ? offlineImages.get(terrain.cacheKey) : undefined;
   let bitmap: ImageBitmap | null = null;
   if (surface === 'aerial') {
-    bitmap = await fetchWmsBitmap(WMS_DOP20, 'by_dop20c', heights.bounds, signal);
+    if (saved?.aerial) bitmap = await bitmapFromBlob(saved.aerial);
+    if (!bitmap) bitmap = await fetchAerialBitmap(heights.bounds, signal);
   } else if (surface === 'lidar' || surface === 'heights') {
-    bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
+    if (saved?.lidar) bitmap = await bitmapFromBlob(saved.lidar);
+    if (!bitmap) bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
   } else if (surface === 'historic') {
-    const layer = terrain.area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
-    bitmap = await fetchWmsBitmap(WMS_HISTORIC, layer, heights.bounds, signal);
+    if (saved?.historic) bitmap = await bitmapFromBlob(saved.historic);
+    if (!bitmap) bitmap = await fetchWmsBitmap(WMS_HISTORIC, historicLayerFor(terrain.area), heights.bounds, signal);
   }
 
   if (surface === 'heights') {
@@ -688,6 +840,42 @@ export async function ensureSurface(
   }
   bitmap.close();
   return !!terrain.textures[surface];
+}
+
+/**
+ * Download one map section for fast rendering later: the official heights and the images of
+ * every surface, kept in this browser. Downloaded areas also work offline.
+ */
+export async function downloadArea(place: Place, area: AreaPreset, signal?: AbortSignal): Promise<void> {
+  const { pin, bounds, half, viewE, viewN } = boundsForArea(place, area);
+  const layer = historicLayerFor(area);
+  const [heights, aerial, lidar, historic] = await Promise.all([
+    fetchHeightGrid(pin, viewE, viewN, half, signal),
+    fetchWmsBlob(WMS_DOP20, 'by_dop20c', bounds, signal),
+    fetchWmsBlob(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal),
+    fetchWmsBlob(WMS_HISTORIC, layer, bounds, signal),
+  ]);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (!aerial || !lidar || !historic) {
+    throw new DataServiceError('The official map service did not send all images. Please try again in a moment.');
+  }
+  const key = placeFetchKey(place, area);
+  const record: AreaRecord = {
+    key,
+    placeKey: placeIdentity(place),
+    label: place.name,
+    savedAt: Date.now(),
+    area,
+    heights,
+    images: { aerial, lidar, historic },
+  };
+  const ok = await putArea(record);
+  if (!ok) {
+    throw new DataServiceError('This browser could not store the downloaded area. Free some browser space and try again.');
+  }
+  offlineImages.set(key, record.images);
+  // A payload cached in memory may lack some surfaces; the next open reads the download.
+  terrainCache.delete(key);
 }
 
 /** Official heights at a list of WGS84 points in one request (used by the measure tool). */

@@ -1273,3 +1273,48 @@ kbd {
     justify-content: center;
   }
 }
+
+/* Download option when saving an artifact */
+
+.pj-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.6);
+  cursor: pointer;
+}
+
+.pj-check input {
+  margin: 2px 0 0;
+  width: 16px;
+  height: 16px;
+  accent-color: #102a20;
+  flex: none;
+}
+
+.pj-check span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pj-check strong {
+  font-size: 12.5px;
+  font-weight: 680;
+  color: var(--ink);
+}
+
+.pj-check small {
+  font-size: 11px;
+  line-height: 1.35;
+  color: #5b6b62;
+}
+
+.pj-check:focus-within {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}

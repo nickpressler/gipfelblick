@@ -1,4 +1,4 @@
-import type { AppMode, AreaPreset, Category, ExagPreset, Place, PlaceSource, SurfaceStyle } from '../types';
+import type { AreaPreset, Category, CompareState, ExagPreset, Place, PlaceSource, SurfaceStyle } from '../types';
 import { STYLE_META } from '../types';
 import {
   formatArea,
@@ -22,9 +22,19 @@ export interface SavedViewState {
   colors: boolean;
   area: AreaPreset;
   exag: ExagPreset;
-  mode: AppMode;
   view3d: boolean;
   viewport?: MapViewport;
+  /** Set when the artifact is a side-by-side comparison of two map surfaces. */
+  compare?: CompareState;
+}
+
+/** What an artifact is: a saved location, a measurement, or a map comparison. */
+export type ArtifactKind = 'location' | 'measure' | 'compare';
+
+export function artifactKind(item: ProjectItem): ArtifactKind {
+  if (item.measure) return 'measure';
+  if (item.view.compare) return 'compare';
+  return 'location';
 }
 
 export interface ProjectItem {
@@ -56,7 +66,6 @@ export const DEFAULT_PROJECT_NAME = 'My project';
 const STYLE_VALUES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
 const AREA_VALUES: AreaPreset[] = ['wide', 'balanced', 'close'];
 const EXAG_VALUES: ExagPreset[] = ['natural', 'clear', 'bold'];
-const MODE_VALUES: AppMode[] = ['explore', 'relic', 'hiking'];
 const CATEGORY_VALUES: Category[] = ['mountain', 'lake', 'town', 'nature', 'pin'];
 const SOURCE_VALUES: PlaceSource[] = ['curated', 'search', 'map', 'geolocation', 'url', 'summit'];
 
@@ -103,6 +112,8 @@ function parsePlace(raw: unknown): Place | null {
   };
   if (isIn(p.source, SOURCE_VALUES)) place.source = p.source;
   if (isNumber(p.knownHeight)) place.knownHeight = p.knownHeight;
+  if (isNumber(p.offsetE)) place.offsetE = p.offsetE;
+  if (isNumber(p.offsetN)) place.offsetN = p.offsetN;
   if (typeof p.localName === 'string') place.localName = p.localName.slice(0, 120);
   return place;
 }
@@ -115,12 +126,19 @@ function parseViewport(raw: unknown): MapViewport | undefined {
   return { lat: v.lat, lon: v.lon, zoom: v.zoom };
 }
 
+function parseCompare(raw: unknown): CompareState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const c = raw as Record<string, unknown>;
+  if (!isIn(c.left, STYLE_VALUES) || !isIn(c.right, STYLE_VALUES)) return undefined;
+  return { left: c.left, right: c.right };
+}
+
 function parseView(raw: unknown): SavedViewState | null {
   if (!raw || typeof raw !== 'object') return null;
   const v = raw as Record<string, unknown>;
   const place = parsePlace(v.place);
   if (!place) return null;
-  if (!isIn(v.style, STYLE_VALUES) || !isIn(v.area, AREA_VALUES) || !isIn(v.exag, EXAG_VALUES) || !isIn(v.mode, MODE_VALUES)) {
+  if (!isIn(v.style, STYLE_VALUES) || !isIn(v.area, AREA_VALUES) || !isIn(v.exag, EXAG_VALUES)) {
     return null;
   }
   if (typeof v.colors !== 'boolean' || typeof v.view3d !== 'boolean') return null;
@@ -130,11 +148,15 @@ function parseView(raw: unknown): SavedViewState | null {
     colors: v.colors,
     area: v.area,
     exag: v.exag,
-    mode: v.mode,
     view3d: v.view3d,
   };
   const viewport = parseViewport(v.viewport);
   if (viewport) view.viewport = viewport;
+  const compare = parseCompare(v.compare);
+  if (compare) {
+    view.compare = compare;
+    view.view3d = false;
+  }
   return view;
 }
 
@@ -316,12 +338,15 @@ export function measureSummary(measure: MeasureGeometry): string {
 
 /** One short line about a saved view: 2D or 3D, surface and colours. */
 export function viewSummary(view: SavedViewState): string {
+  if (view.compare) {
+    return `Compare ${STYLE_META[view.compare.left].short} / ${STYLE_META[view.compare.right].short}`;
+  }
   const where = view.view3d ? '3D land' : '2D map';
   const surface = STYLE_META[view.style].label;
   return `${where} · ${surface}${view.colors ? ' + height colours' : ''}`;
 }
 
-/** Second line of a saved item: what it is, and the place it sits in. */
+/** Second line of a saved artifact: what it is, and the place it sits in. */
 export function itemSummary(item: ProjectItem): string {
   const placeName = item.view.place.name;
   if (item.measure) return `${measureSummary(item.measure)} · ${placeName}`;

@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   BookmarkPlus,
   Box,
+  Columns2,
   FolderHeart,
   FolderPlus,
   Link2,
@@ -15,6 +16,7 @@ import type { Place } from '../types';
 import {
   DEFAULT_PROJECT_NAME,
   MAX_NAME_LENGTH,
+  artifactKind,
   defaultProjectId,
   formatSavedDate,
   itemSummary,
@@ -30,7 +32,7 @@ interface ProjectsModalProps {
   onClose(): void;
   projects: Project[];
   place: Place;
-  onSaveView(name: string, target: ProjectTarget): void;
+  onSaveView(name: string, target: ProjectTarget, download: boolean): void;
   onOpenItem(item: ProjectItem): void;
   onCopyItemLink(item: ProjectItem): Promise<boolean>;
   onCreateProject(name: string): void;
@@ -40,8 +42,8 @@ interface ProjectsModalProps {
 }
 
 /**
- * Projects, like a simple folder of saved views and measurements: save the current view,
- * reopen an item, copy a share link, rename or delete.
+ * Projects, like folders of saved artifacts: a location, a measurement or a map comparison.
+ * Save the current view, reopen an artifact, copy a share link, rename or delete.
  */
 export function ProjectsModal({
   open,
@@ -59,6 +61,7 @@ export function ProjectsModal({
   const [viewName, setViewName] = useState(place.name);
   const [viewSelectedId, setViewSelectedId] = useState('');
   const [viewNewName, setViewNewName] = useState(DEFAULT_PROJECT_NAME);
+  const [viewDownload, setViewDownload] = useState(true);
   const [startingNew, setStartingNew] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -76,6 +79,7 @@ export function ProjectsModal({
     setViewName(place.name);
     setViewSelectedId(defaultProjectId(projectsRef.current));
     setViewNewName(DEFAULT_PROJECT_NAME);
+    setViewDownload(true);
     setStartingNew(false);
     setNewProjectName('');
     setRenamingId(null);
@@ -101,7 +105,7 @@ export function ProjectsModal({
     const target: ProjectTarget = creatingProject
       ? { newProjectName: viewNewName.trim() || DEFAULT_PROJECT_NAME }
       : { projectId: viewSelectedId };
-    onSaveView(viewName.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH), target);
+    onSaveView(viewName.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH), target, viewDownload);
     setViewName(place.name);
   };
 
@@ -137,23 +141,25 @@ export function ProjectsModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} label="Projects" size="lg">
+    <Modal open={open} onClose={onClose} label="Projects and artifacts" size="lg">
       <ModalClose onClose={onClose} autoFocus={false} />
       <div className="modal-scroll">
-        <p className="modal-eyebrow">Projects · {itemCount === 1 ? '1 saved item' : `${itemCount} saved items`}</p>
-        <h2 className="modal-title">Places and measurements you keep</h2>
+        <p className="modal-eyebrow">
+          Projects · {itemCount === 1 ? '1 saved artifact' : `${itemCount} saved artifacts`}
+        </p>
+        <h2 className="modal-title">Projects and artifacts</h2>
         <p className="modal-lede">
-          Save a view you like or a measurement you made, then come back to it later. Everything
-          stays in this browser. Copy a link to share an item and reopen the same map somewhere
-          else.
+          An artifact is a saved location, a measurement or a map comparison. Save one here, then come
+          back to it later. Everything stays in this browser. Copy a link to share an artifact and
+          reopen the same map somewhere else.
         </p>
 
-        <section className="pj-saveview" aria-label="Save this view">
+        <section className="pj-saveview" aria-label="Save this location">
           <div className="pj-saveview__text">
-            <h3>Save this view</h3>
+            <h3>Save this location</h3>
             <p>
-              Keeps <strong>{place.name}</strong> with the current mode, 2D or 3D, surface, height
-              colours and area size.
+              Keeps <strong>{place.name}</strong> with the current surface, height colours, 2D or 3D
+              view and area size.
             </p>
           </div>
           <form className="pj-saveview__form" onSubmit={handleSaveView}>
@@ -164,7 +170,7 @@ export function ProjectsModal({
                 type="text"
                 value={viewName}
                 maxLength={MAX_NAME_LENGTH}
-                placeholder="Name this view"
+                placeholder="Name this location"
                 autoComplete="off"
                 data-autofocus
                 onChange={(e) => setViewName(e.target.value)}
@@ -178,15 +184,27 @@ export function ProjectsModal({
               onNewName={setViewNewName}
               idPrefix="save-view"
             />
+            <label className="pj-check" htmlFor="save-view-download">
+              <input
+                id="save-view-download"
+                type="checkbox"
+                checked={viewDownload}
+                onChange={(e) => setViewDownload(e.target.checked)}
+              />
+              <span>
+                <strong>Download this area too</strong>
+                <small>Keeps the heights and the 3D images of this map section on this device.</small>
+              </span>
+            </label>
             <button type="submit" className="btn-primary" disabled={!canSaveView}>
               <BookmarkPlus size={15} aria-hidden="true" />
-              <span>Save view</span>
+              <span>Save location</span>
             </button>
           </form>
         </section>
 
         <div className="pj-list-head">
-          <h3>Saved items</h3>
+          <h3>Saved artifacts</h3>
           {startingNew ? (
             <form className="pj-newproject" onSubmit={handleNewProject}>
               <input
@@ -219,8 +237,10 @@ export function ProjectsModal({
             <FolderHeart size={26} aria-hidden="true" />
             <strong>No projects yet</strong>
             <p>
-              Save this view above. To save a measurement, open <strong>Measure</strong> on the map,
-              draw a spot, line or area, then press <strong>Save</strong>.
+              Save this location above. To save a measurement, open <strong>Measure</strong> on the
+              map, draw a spot, line or area, then press <strong>Save</strong>. To save a map
+              comparison, open <strong>Compare</strong>, set the two surfaces, then press{' '}
+              <strong>Save</strong>.
             </p>
           </div>
         ) : (
@@ -255,7 +275,7 @@ export function ProjectsModal({
                           <FolderHeart size={16} aria-hidden="true" />
                           <strong>{project.name}</strong>
                           <small>
-                            {project.items.length === 1 ? '1 item' : `${project.items.length} items`}
+                            {project.items.length === 1 ? '1 artifact' : `${project.items.length} artifacts`}
                           </small>
                         </span>
                         <span className="pj-card__tools">
@@ -293,7 +313,7 @@ export function ProjectsModal({
                         {project.items.length === 0
                           ? `Delete “${project.name}”? This cannot be undone.`
                           : `Delete “${project.name}” and ${
-                              project.items.length === 1 ? 'its 1 item' : `its ${project.items.length} items`
+                              project.items.length === 1 ? 'its 1 artifact' : `its ${project.items.length} artifacts`
                             }? This cannot be undone.`}
                       </span>
                       <span className="pj-confirm__acts">
@@ -319,23 +339,31 @@ export function ProjectsModal({
 
                   {project.items.length === 0 ? (
                     <p className="pj-card__empty">
-                      Nothing saved in this project yet. Use “Save this view” above, or Measure → Save
+                      Nothing saved in this project yet. Use “Save this location” above, or Measure → Save
                       on the map.
                     </p>
                   ) : (
                     <ul className="pj-items">
                       {project.items.map((item) => {
-                        const isMeasure = !!item.measure;
+                        const kind = artifactKind(item);
                         const confirmingItem = confirmItemId === item.id;
                         const copied = copiedId === item.id;
                         const date = formatSavedDate(item.createdAt);
                         return (
                           <li key={item.id} className="pj-item">
                             <span
-                              className={`pj-item__icon ${isMeasure ? 'pj-item__icon--measure' : ''}`}
+                              className={`pj-item__icon ${kind === 'measure' ? 'pj-item__icon--measure' : ''}`}
                               aria-hidden="true"
                             >
-                              {isMeasure ? <Ruler size={16} /> : item.view.view3d ? <Box size={16} /> : <MapPin size={16} />}
+                              {kind === 'measure' ? (
+                                <Ruler size={16} />
+                              ) : kind === 'compare' ? (
+                                <Columns2 size={16} />
+                              ) : item.view.view3d ? (
+                                <Box size={16} />
+                              ) : (
+                                <MapPin size={16} />
+                              )}
                             </span>
                             <span className="pj-item__text">
                               <strong>{item.name}</strong>
@@ -377,7 +405,7 @@ export function ProjectsModal({
                                     className="pj-tool"
                                     onClick={() => void handleCopy(item)}
                                     aria-label={`Copy link to ${item.name}`}
-                                    title="Copy a link that reopens this item"
+                                    title="Copy a link that reopens this artifact"
                                   >
                                     {copied ? <CheckIcon /> : <Link2 size={14} aria-hidden="true" />}
                                     <span>{copied ? 'Copied' : 'Copy link'}</span>
@@ -387,7 +415,7 @@ export function ProjectsModal({
                                     className="pj-tool pj-tool--danger pj-tool--icon"
                                     onClick={() => setConfirmItemId(item.id)}
                                     aria-label={`Remove ${item.name}`}
-                                    title="Remove item"
+                                    title="Remove artifact"
                                   >
                                     <Trash2 size={14} aria-hidden="true" />
                                   </button>

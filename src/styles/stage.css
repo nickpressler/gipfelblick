@@ -542,6 +542,16 @@
   color: var(--ink);
 }
 
+.vs-action--wide {
+  width: 100%;
+  padding: 0 10px;
+}
+
+.vs-action:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
 /* Shorter desktop viewports: shrink the dock gracefully */
 @media (max-height: 770px) and (min-width: 1220px) {
   .view-dock {

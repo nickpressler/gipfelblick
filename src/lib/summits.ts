@@ -19,7 +19,7 @@ let loading: Promise<Summit[]> | null = null;
 
 /**
  * Named summits in Bavaria with an elevation, from OpenStreetMap (ODbL).
- * Stored as a compact static file and loaded the first time hiking mode asks for it.
+ * Stored as a compact static file and loaded the first time the 2D map asks for it.
  */
 export function loadSummits(): Promise<Summit[]> {
   if (summits) return Promise.resolve(summits);
@@ -69,8 +69,8 @@ export function summitToPlace(summit: Summit): Place {
     region: 'Summit · Bavaria',
     description:
       summit.ele != null
-        ? `A summit at ${summit.ele.toLocaleString('en-US')} m, shown because Hiking mode is on. Summit data: OpenStreetMap.`
-        : 'A summit shown because Hiking mode is on. Summit data: OpenStreetMap.',
+        ? `A summit at ${summit.ele.toLocaleString('en-US')} m in Bavaria. Summit data: OpenStreetMap.`
+        : 'A summit in Bavaria. Summit data: OpenStreetMap.',
     knownHeight: summit.ele ?? undefined,
     source: 'summit',
   };

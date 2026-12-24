@@ -102,7 +102,7 @@ export default defineConfig({
         name: 'Gipfelblick — Bavaria LiDAR Explorer',
         short_name: 'Gipfelblick',
         description:
-          'Explore Bavaria on a 2D map or in 3D with official LiDAR terrain, aerial photos and historical maps. Height colours switch on and off over any surface; relic hunting shows fine LiDAR relief; measure distances, areas and climbs.',
+          'Explore Bavaria on a 2D map or in 3D with official LiDAR terrain, aerial photos and historical maps. Compare two map types side by side, measure distances, areas and climbs, save artifacts in projects and download map sections for fast offline use.',
         lang: 'en',
         dir: 'ltr',
         theme_color: '#0f2a23',

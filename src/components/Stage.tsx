@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   Box,
   CircleAlert,
   CircleHelp,
+  Columns2,
   Database,
   Download,
   Info,
@@ -19,8 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AppMode,
   AreaPreset,
+  CompareState,
   ExagPreset,
   OverlayInfo,
   Place,
@@ -36,6 +38,7 @@ import {
   EXAGGERATION,
   STYLE_META,
 } from '../types';
+import type { City } from '../data/cities';
 import { CATEGORY_META, PLACES_BY_ID } from '../data/places';
 import { formatCoord, formatMeters } from '../lib/format';
 import { relativeHeightGradient } from '../lib/palette';
@@ -45,7 +48,6 @@ import type { Summit } from '../lib/summits';
 import { LogoMark } from './Logo';
 import { MapView, type FlyRequest, type InitialMapView } from './MapView';
 import { MeasurePanel } from './MeasurePanel';
-import { ModeSwitch } from './ModeSwitch';
 import { TerrainCanvas, type TerrainCanvasHandle } from './TerrainCanvas';
 import { StyleGlyph, ViewSettings } from './ViewSettings';
 
@@ -69,8 +71,10 @@ interface StageProps {
   probe: ProbeInfo | null;
   offline: boolean;
   resetSignal: number;
-  mode: AppMode;
   view3d: boolean;
+  compare: CompareState | null;
+  areaDownloaded: boolean;
+  areaDownloading: boolean;
   textureRev: number;
   surfaceLoading: boolean;
   pinHeight: number | null;
@@ -101,10 +105,16 @@ interface StageProps {
   onOpenData(): void;
   onInstall(): void;
   onRetry(): void;
-  onMode(mode: AppMode): void;
   onView(view: ViewKind): void;
   onMapPick(lat: number, lon: number): void;
   onSummitPick(summit: Summit): void;
+  onCityPick(city: City): void;
+  on3dRecenter(info: { lat: number; lon: number; height: number }): void;
+  onCompareOpen(): void;
+  onCompareChange(next: CompareState): void;
+  onCompareClose(): void;
+  onCompareSave(): void;
+  onDownloadArea(): void;
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
@@ -135,8 +145,10 @@ export function Stage({
   probe,
   offline,
   resetSignal,
-  mode,
   view3d,
+  compare,
+  areaDownloaded,
+  areaDownloading,
   textureRev,
   surfaceLoading,
   pinHeight,
@@ -167,10 +179,16 @@ export function Stage({
   onOpenData,
   onInstall,
   onRetry,
-  onMode,
   onView,
   onMapPick,
   onSummitPick,
+  onCityPick,
+  on3dRecenter,
+  onCompareOpen,
+  onCompareChange,
+  onCompareClose,
+  onCompareSave,
+  onDownloadArea,
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
@@ -274,7 +292,7 @@ export function Stage({
   const canvasLabel =
     status === 'loading' && !terrain
       ? `3D terrain viewer. Loading ${place.name}.`
-      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view. Tap the ground to read a height.`;
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Click the ground to move the orbit point and the rendered area there. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view.`;
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
@@ -286,7 +304,11 @@ export function Stage({
       className={`quick-style__btn quick-style__btn--colors ${extraClass} ${colors ? 'is-selected' : ''}`}
       aria-pressed={colors}
       aria-label={COLORS_META.label}
-      title={`${COLORS_META.label} — ${COLORS_META.blurb}`}
+      title={
+        compare
+          ? `${COLORS_META.label} — off while you compare two maps; close Compare to use them again`
+          : `${COLORS_META.label} — ${COLORS_META.blurb}`
+      }
       onClick={() => onColors(!colors)}
     >
       <Palette size={17} aria-hidden="true" />
@@ -309,8 +331,8 @@ export function Stage({
           active={isMap}
           place={place}
           style={style}
-          mode={mode}
           colors={colors}
+          compare={compare}
           initialView={initialView}
           flyRequest={flyRequest}
           measureActive={measureActive}
@@ -318,6 +340,7 @@ export function Stage({
           measurePoints={measurePoints}
           onPick={onMapPick}
           onSummitPick={onSummitPick}
+          onCityPick={onCityPick}
           onMeasurePoint={onMeasurePoint}
           onOverlayInfo={onOverlayInfo}
           onOverlayLoading={onOverlayLoading}
@@ -340,6 +363,10 @@ export function Stage({
             probeLabelRef={probeTagRef}
             ariaLabel={canvasLabel}
             onProbe={onProbe}
+            onRecenter={(info) => {
+              canvasRef.current?.keepViewOnNextTerrain();
+              on3dRecenter(info);
+            }}
             onOutsidePick={onOutsidePick}
             onUserInteract={onUserInteract}
             onAzimuth={setAzimuth}
@@ -393,6 +420,18 @@ export function Stage({
                   <Ruler size={18} aria-hidden="true" />
                 </button>
               )}
+              {isMap && (
+                <button
+                  type="button"
+                  className={`glass-icon-btn ${compare ? 'is-on' : ''}`}
+                  onClick={compare ? onCompareClose : onCompareOpen}
+                  aria-label={compare ? 'Close compare' : 'Compare two map types'}
+                  aria-pressed={!!compare}
+                  title={compare ? 'Close compare' : 'Compare two map types'}
+                >
+                  <Columns2 size={18} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 className={`glass-icon-btn glass-toggle-btn ${view3d ? 'is-on' : ''}`}
@@ -423,10 +462,6 @@ export function Stage({
                 <Download size={18} aria-hidden="true" />
               </button>
             </div>
-          </div>
-
-          <div className="mobile-mode">
-            <ModeSwitch mode={mode} onChange={onMode} />
           </div>
 
           <header className="stage-place stage-place--mobile">
@@ -482,7 +517,7 @@ export function Stage({
       )}
 
       {!isMobileUi && (
-        <div className="stage-toolbar" role="group" aria-label="View and mode">
+        <div className="stage-toolbar" role="group" aria-label="View">
           <div className="seg-pill view-switch" role="group" aria-label="Map or 3D">
             <button
               type="button"
@@ -505,7 +540,6 @@ export function Stage({
               <span>3D</span>
             </button>
           </div>
-          <ModeSwitch mode={mode} onChange={onMode} />
         </div>
       )}
 
@@ -560,13 +594,15 @@ export function Stage({
             exag={exag}
             spin={spin}
             is3d={view3d}
-            mode={mode}
+            areaDownloaded={areaDownloaded}
+            areaDownloading={areaDownloading}
             onStyle={onStyle}
             onColors={onColors}
             onArea={onArea}
             onExag={onExag}
             onSpin={onSpin}
             onReset={onResetView}
+            onDownloadArea={onDownloadArea}
           />
         </aside>
       )}
@@ -627,7 +663,7 @@ export function Stage({
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
-              <span>Drag to spin · Scroll to zoom in close · Double-click a spot to zoom to it · Tap to read a height</span>
+              <span>Click the ground to move the orbit point and area there · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
             </div>
           )}
 
@@ -649,17 +685,82 @@ export function Stage({
       )}
 
       {isMap && !isMobileUi && (
-        <button
-          type="button"
-          className={`measure-fab ${measureActive ? 'is-on' : ''}`}
-          onClick={onToggleMeasure}
-          aria-pressed={measureActive}
-          aria-label={measureActive ? 'Close measure' : 'Measure distance or area'}
-          title={measureActive ? 'Close measure' : 'Measure distance or area'}
-        >
-          <Ruler size={16} aria-hidden="true" />
-          <span>Measure</span>
-        </button>
+        <>
+          <button
+            type="button"
+            className={`compare-fab ${compare ? 'is-on' : ''}`}
+            onClick={compare ? onCompareClose : onCompareOpen}
+            aria-pressed={!!compare}
+            aria-label={compare ? 'Close compare' : 'Compare two map types'}
+            title={compare ? 'Close compare' : 'Compare two map types with a divider'}
+          >
+            <Columns2 size={16} aria-hidden="true" />
+            <span>Compare</span>
+          </button>
+          <button
+            type="button"
+            className={`measure-fab ${measureActive ? 'is-on' : ''}`}
+            onClick={onToggleMeasure}
+            aria-pressed={measureActive}
+            aria-label={measureActive ? 'Close measure' : 'Measure distance or area'}
+            title={measureActive ? 'Close measure' : 'Measure distance or area'}
+          >
+            <Ruler size={16} aria-hidden="true" />
+            <span>Measure</span>
+          </button>
+        </>
+      )}
+
+      {isMap && compare && (
+        <div className="compare-bar" role="group" aria-label="Compare two map types">
+          <label>
+            <span>Left</span>
+            <select
+              value={compare.left}
+              aria-label="Left map type"
+              onChange={(e) => onCompareChange({ ...compare, left: e.target.value as SurfaceStyle })}
+            >
+              {STYLES.map((item) => (
+                <option key={item} value={item}>
+                  {STYLE_META[item].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span>Right</span>
+            <select
+              value={compare.right}
+              aria-label="Right map type"
+              onChange={(e) => onCompareChange({ ...compare, right: e.target.value as SurfaceStyle })}
+            >
+              {STYLES.map((item) => (
+                <option key={item} value={item}>
+                  {STYLE_META[item].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="compare-bar__btn compare-bar__btn--primary"
+            onClick={onCompareSave}
+            aria-label="Save this map comparison as an artifact"
+            title="Save this comparison in a project"
+          >
+            <BookmarkPlus size={14} aria-hidden="true" />
+            <span>Save</span>
+          </button>
+          <button
+            type="button"
+            className="compare-bar__close"
+            onClick={onCompareClose}
+            aria-label="Close compare"
+            title="Close compare"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
       )}
 
       {measureActive && (

@@ -32,9 +32,11 @@ export interface TerrainSceneCallbacks {
   onOutsidePick: () => void;
   onUserInteract: () => void;
   onAzimuth: (angleDeg: number) => void;
+  /** A click on the ground: move the rendered area to this spot. */
+  onRecenter?: (info: { lat: number; lon: number; height: number }) => void;
 }
 
-type FitMode = 'initial' | 'preserve' | 'reset';
+type FitMode = 'initial' | 'preserve' | 'keep' | 'reset';
 
 interface CameraFly {
   fromPos: THREE.Vector3;
@@ -137,6 +139,8 @@ export class TerrainScene {
   private rise: RiseAnimation | null = null;
   private pointerDown: { x: number; y: number; t: number; id: number } | null = null;
   private lastClick: { x: number; y: number; t: number } | null = null;
+  private recenterTimer: number | null = null;
+  private pendingRecenter: { lat: number; lon: number; height: number } | null = null;
   private resizeObserver: ResizeObserver;
   private reducedMotion: boolean;
   private lastAzimuth = 9999;
@@ -263,10 +267,11 @@ export class TerrainScene {
 
   // ——— Public API ———
 
-  setTerrain(payload: TerrainPayload): void {
+  setTerrain(payload: TerrainPayload, keepView = false): void {
     const hadTerrain = !!this.payload;
     const samePlace = hadTerrain && this.payload?.placeKey === payload.placeKey;
     this.payload = payload;
+    this.cancelPendingRecenter();
 
     this.clearProbeInternal();
     this.clearMeshes();
@@ -284,15 +289,25 @@ export class TerrainScene {
     this.focusMarker.visible = false;
     this.renderer.shadowMap.needsUpdate = true;
 
-    this.modelGroup.scale.y = 0.42;
-    this.rise = {
-      start: performance.now() + (this.reducedMotion ? 0 : 180),
-      duration: this.reducedMotion ? 40 : 780,
-      fromScale: 0.42,
-    };
+    if (keepView && hadTerrain) {
+      // The land moved under the camera after a click: show it at once, without the rise.
+      this.modelGroup.scale.y = 1;
+      this.rise = null;
+    } else {
+      this.modelGroup.scale.y = 0.42;
+      this.rise = {
+        start: performance.now() + (this.reducedMotion ? 0 : 180),
+        duration: this.reducedMotion ? 40 : 780,
+        fromScale: 0.42,
+      };
+    }
 
-    const mode: FitMode = !hadTerrain ? 'initial' : samePlace ? 'preserve' : 'reset';
-    this.fitCamera(mode, hadTerrain && !this.reducedMotion);
+    const mode: FitMode = !hadTerrain ? 'initial' : keepView ? 'keep' : samePlace ? 'preserve' : 'reset';
+    this.fitCamera(mode, hadTerrain && !this.reducedMotion && mode !== 'keep');
+    if (keepView && hadTerrain) {
+      this.focusMarker.visible = true;
+      this.updateFocusMarker();
+    }
     this.dirty = true;
   }
 
@@ -398,6 +413,7 @@ export class TerrainScene {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelPendingRecenter();
     cancelAnimationFrame(this.raf);
     this.resizeObserver.disconnect();
     const canvas = this.renderer.domElement;
@@ -442,7 +458,7 @@ export class TerrainScene {
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = true;
-    tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    tex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
     tex.needsUpdate = true;
     return tex;
   }
@@ -712,21 +728,30 @@ export class TerrainScene {
     const { distance, targetY } = this.computeFit();
     let theta = DEFAULT_THETA;
     let phi = DEFAULT_POLAR;
+    let keptRadius: number | null = null;
+    let keptTargetY: number | null = null;
 
-    if (mode === 'preserve') {
+    if (mode === 'preserve' || mode === 'keep') {
       const current = new THREE.Spherical().setFromVector3(
         new THREE.Vector3().subVectors(this.camera.position, this.controls.target),
       );
       theta = current.theta;
       phi = clamp(current.phi, MIN_POLAR, MAX_POLAR);
+      if (mode === 'keep') {
+        // The clicked spot is now the middle of the rendered land: orbit around it and keep
+        // the same distance, so the view does not jump when the new area arrives.
+        keptRadius = current.radius;
+        keptTargetY = this.sampleHeightAtWorld(0, 0).worldY + 0.03;
+      }
     }
 
-    const target = new THREE.Vector3(0, targetY, 0);
+    const target = new THREE.Vector3(0, keptTargetY ?? targetY, 0);
+    const radius = keptRadius ?? distance;
     const sinPhi = Math.sin(phi);
     const toPos = new THREE.Vector3(
-      target.x + distance * sinPhi * Math.sin(theta),
-      target.y + distance * Math.cos(phi),
-      target.z + distance * sinPhi * Math.cos(theta),
+      target.x + radius * sinPhi * Math.sin(theta),
+      target.y + radius * Math.cos(phi),
+      target.z + radius * sinPhi * Math.cos(theta),
     );
 
     // The full model fits at `distance`. Let the camera come in far closer than that, down to a
@@ -887,7 +912,7 @@ export class TerrainScene {
     if (w === this.width && h === this.height) return;
     this.width = w;
     this.height = h;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.6));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.applyViewOffset();
     if (this.payload) this.fitCamera('preserve', false);
@@ -1037,13 +1062,51 @@ export class TerrainScene {
       last !== null && now - last.t < 360 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 12;
     if (double) {
       this.lastClick = null;
+      this.cancelPendingRecenter();
       this.pickAtClient(e.clientX, e.clientY);
       this.focusAtClient(e.clientX, e.clientY);
       return;
     }
     this.lastClick = { x: e.clientX, y: e.clientY, t: now };
     this.pickAtClient(e.clientX, e.clientY);
+    this.scheduleRecenter();
   };
+
+  /**
+   * Move the orbit point to the spot just clicked, keep the view direction, and ask for the
+   * rendered area to move there. The request waits a moment so a double-click can zoom first.
+   */
+  private scheduleRecenter(): void {
+    const probe = this.probeData;
+    if (!this.payload || !probe) return;
+    const target = this.controls.target;
+    const dx = probe.world.x - target.x;
+    const dy = probe.world.y - target.y;
+    const dz = probe.world.z - target.z;
+    target.set(probe.world.x, probe.world.y, probe.world.z);
+    this.camera.position.x += dx;
+    this.camera.position.y += dy;
+    this.camera.position.z += dz;
+    this.camera.lookAt(target);
+    this.controls.update();
+    this.dirty = true;
+    this.callbacks.onUserInteract();
+
+    this.pendingRecenter = { lat: probe.lat, lon: probe.lon, height: probe.height };
+    if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
+    this.recenterTimer = window.setTimeout(() => {
+      this.recenterTimer = null;
+      const info = this.pendingRecenter;
+      this.pendingRecenter = null;
+      if (info) this.callbacks.onRecenter?.(info);
+    }, 260);
+  }
+
+  private cancelPendingRecenter(): void {
+    if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
+    this.recenterTimer = null;
+    this.pendingRecenter = null;
+  }
 
   private onPointerCancel = (): void => {
     this.pointerDown = null;

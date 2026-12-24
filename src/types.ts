@@ -28,28 +28,13 @@ export type SurfaceStyle = 'aerial' | 'lidar' | 'historic';
 export type TerrainSurface = SurfaceStyle | 'heights';
 export type AreaPreset = 'wide' | 'balanced' | 'close';
 export type ExagPreset = 'natural' | 'clear' | 'bold';
-export type AppMode = 'explore' | 'relic' | 'hiking';
 export type ViewKind = 'map' | '3d';
 
-export const MODE_META: Record<AppMode, { label: string; short: string; blurb: string }> = {
-  explore: {
-    label: 'Explore',
-    short: 'Explore',
-    blurb: 'The official map of Bavaria, with 3D land when you want it.',
-  },
-  relic: {
-    label: 'Relic hunting',
-    short: 'Relic',
-    blurb: 'Close-up LiDAR relief with height colours and contours for earthworks, old roads and buildings.',
-  },
-  hiking: {
-    label: 'Hiking',
-    short: 'Hiking',
-    blurb: 'Aerial photos with summit markers across Bavaria.',
-  },
-};
-
-export const APP_MODES: AppMode[] = ['explore', 'relic', 'hiking'];
+/** Two surfaces shown side by side with a divider you can pull: left and right. */
+export interface CompareState {
+  left: SurfaceStyle;
+  right: SurfaceStyle;
+}
 
 export const AREA_HALF_METERS: Record<AreaPreset, number> = {
   wide: 3000,
@@ -96,7 +81,7 @@ export const STYLE_META: Record<SurfaceStyle, { label: string; short: string; bl
 export const COLORS_META = {
   label: 'Height colours',
   short: 'Colours',
-  blurb: 'Colour scale and contour lines, the same in every mode',
+  blurb: 'Colour scale and contour lines over any map',
 };
 
 export interface UTM {
@@ -142,6 +127,10 @@ export interface TerrainTextures {
 
 export interface TerrainPayload {
   placeKey: string;
+  /** Key of the terrain request (place and area), used to find downloaded areas. */
+  cacheKey?: string;
+  /** True when the heights and images came from a downloaded area in this browser. */
+  downloaded?: boolean;
   area: AreaPreset;
   heights: HeightGridData;
   textures: TerrainTextures;

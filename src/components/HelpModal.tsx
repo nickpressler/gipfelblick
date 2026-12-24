@@ -16,7 +16,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           Gipfelblick opens as an official map of Bavaria that you can drag and zoom like any other
           map. Switch <strong>3D</strong> on when you want to tilt, spin and lift the land. Aerial
           photos, LiDAR relief and old survey maps lie on top of the same ground, and the height
-          colours can be switched on or off over any of them on the map, or on the 3D land.
+          colours can be switched on or off over any of them on the map, or on the 3D land. There is
+          one mode: every tool is always there.
         </p>
 
         <ol className="help-steps">
@@ -25,22 +26,24 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <div>
               <h3>Pick a place</h3>
               <p>
-                Search for a town, mountain or lake, tap a suggestion, or click anywhere on the map.
-                Use the <strong>+</strong> and <strong>−</strong> buttons or your mouse wheel to zoom
-                right in, and drag to move across the whole state. &ldquo;Near me&rdquo; asks your
-                device for its location once and does not save it.
+                Search for a town, mountain or lake, tap a suggestion, click a city or summit
+                marker, or click anywhere on the map. Use the <strong>+</strong> and{' '}
+                <strong>−</strong> buttons or your mouse wheel to zoom right in, and drag to move
+                across the whole state. &ldquo;Near me&rdquo; asks your device for its location once
+                and does not save it.
               </p>
             </div>
           </li>
           <li>
             <span className="step-num">2</span>
             <div>
-              <h3>Choose a mode</h3>
+              <h3>Pick a map type, or compare two</h3>
               <p>
-                <strong>Explore</strong> is the everyday map. <strong>Relic hunting</strong> opens
-                the LiDAR relief with the height colours on and zooms in close, so old roads, walls
-                and buildings stand out. <strong>Hiking</strong> shows an aerial photo with summit
-                markers. The height colours use the same colours in every mode.
+                <strong>Aerial photo</strong>, <strong>LiDAR relief</strong> and{' '}
+                <strong>Historical map</strong> all show the same ground. Press{' '}
+                <strong>Compare</strong> to see two of them side by side: pull the line in the middle
+                left or right to change what each side shows. <strong>Height colours</strong> adds a
+                colour scale and contour lines; they are off while you compare.
               </p>
             </div>
           </li>
@@ -50,11 +53,26 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <h3>Read heights and go 3D</h3>
               <p>
                 Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
-                <strong>3D</strong> to lift the land under the pin, then drag to spin it, scroll or
-                pinch to zoom right in close, and double-click a spot to zoom to it. Tap the ground
-                to read more heights. Press <strong>Map</strong> to go back. Use{' '}
-                <strong>Measure</strong> on the map to click a spot, a line or a shape and read its
-                height, distance, climb, height profile or area.
+                <strong>3D</strong> to lift the land under the pin. In 3D, click the ground to move
+                the point you spin around and to load the land around that spot. Drag to spin,
+                scroll or pinch to zoom right in close, and double-click a spot to zoom to it. Press{' '}
+                <strong>Map</strong> to go back. Use <strong>Measure</strong> on the map to click a
+                spot, a line or a shape and read its height, distance, climb, height profile or
+                area.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span className="step-num">4</span>
+            <div>
+              <h3>Keep artifacts and download areas</h3>
+              <p>
+                Save a location, a measurement or a map comparison as an <strong>artifact</strong>{' '}
+                in a project. Your projects and artifacts show on the left side of the map. Press{' '}
+                <strong>Save</strong> and tick <strong>Download this area too</strong> to keep the
+                official heights and the 3D images of this section on your device: its 3D land
+                then opens faster and works offline. You can also download the current area from{' '}
+                <strong>View settings</strong>.
               </p>
             </div>
           </li>
@@ -66,27 +84,26 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Hiking</h3>
               <p>
-                Switch on <strong>Hiking</strong> to see summit markers across Bavaria. Tap a summit
-                to jump to it. <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
+                Summit markers with names and heights stand across Bavaria. Tap one to jump to it.{' '}
+                <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
                 <strong>Height colours</strong> show the ups and downs of the climb.
               </p>
             </article>
             <article className="use-tile">
               <h3>Relic hunting</h3>
               <p>
-                Switch on <strong>Relic hunting</strong> and zoom in. The LiDAR relief with height
-                colours, contour lines and height labels reveals small earthworks, old trackways and
-                building platforms. Switch the colours off to see the bare relief, or compare with
-                the <strong>Historical map</strong> to tell what is old.
+                Switch to <strong>LiDAR relief</strong> with height colours on and zoom in. Contour
+                lines and height labels reveal small earthworks, old trackways and building
+                platforms. Compare with the <strong>Historical map</strong> to tell what is old.
               </p>
             </article>
             <article className="use-tile">
-              <h3>Archaeology</h3>
+              <h3>Compare map types</h3>
               <p>
-                Look for mounds, ditches and abandoned field systems in <strong>Relic hunting</strong>{' '}
-                and <strong>LiDAR relief</strong>, then open <strong>Historical map</strong> for the
-                19th-century survey. Always ask the landowner and follow local rules before you dig
-                or detect.
+                Press <strong>Compare</strong> and pull the divider. Put <strong>LiDAR relief</strong>{' '}
+                on one side and <strong>Aerial photo</strong> or the <strong>Historical map</strong>{' '}
+                on the other. Press <strong>Save</strong> in the compare bar to keep the comparison as
+                an artifact.
               </p>
             </article>
             <article className="use-tile">
@@ -102,11 +119,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Save, share and projects</h3>
               <p>
-                <strong>Projects</strong> keeps the views and measurements you save, like folders in
-                Google Earth. Press <strong>Save</strong> in the measure panel, or save the current
-                view from Projects. Everything stays in this browser. <strong>Link</strong> (or{' '}
+                <strong>Projects</strong> keeps your artifacts, like folders in Google Earth. Press{' '}
+                <strong>Save</strong> in the measure panel or the compare bar, or save the current
+                location from Projects. Everything stays in this browser. <strong>Link</strong> (or{' '}
                 <strong>Copy link</strong> in Projects) copies a link that reopens the same map with
-                the measurement or saved view shown, ready to send to someone else.
+                the measurement, comparison or saved location shown.
               </p>
             </article>
           </div>
@@ -139,17 +156,21 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           </section>
 
           <section className="info-tile">
-            <h3>Summit markers</h3>
+            <h3>City and summit markers</h3>
             <p>
-              In Hiking mode, triangles with names and heights mark summits from OpenStreetMap.
-              Higher summits are shown first when the view is wide, and more appear as you zoom in.
-              Heights in the official terrain may differ slightly from OpenStreetMap values.
+              City names mark the towns and cities of Bavaria, like on common map apps. More names
+              appear as you zoom in. Triangles with names and heights mark summits from
+              OpenStreetMap. Heights in the official terrain may differ slightly from OpenStreetMap
+              values.
             </p>
           </section>
 
           <section className="info-tile">
-            <h3>3D and true heights</h3>
+            <h3>Downloaded areas and 3D</h3>
             <p>
+              A downloaded area keeps the official heights and the aerial, LiDAR and historical
+              images of one map section on your device, so its 3D land opens faster later and works
+              offline.
               In 3D, <strong>Natural</strong> shows heights at true scale. <strong>Clear</strong>{' '}
               stretches them ×1.6 and <strong>Bold</strong> ×2.5, so slopes are easier to see. Beige
               areas lie outside Bavaria, where the official data stops.
@@ -162,7 +183,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <p>
             <kbd>←</kbd> <kbd>→</kbd> turn · <kbd>↑</kbd> <kbd>↓</kbd> tilt · <kbd>+</kbd>{' '}
             <kbd>−</kbd> zoom · <kbd>Enter</kbd> read the center · <kbd>Space</kbd> spin ·{' '}
-            <kbd>0</kbd> reset · <kbd>Esc</kbd> clear pin or close Measure
+            <kbd>0</kbd> reset · <kbd>Esc</kbd> close measure
           </p>
         </div>
 

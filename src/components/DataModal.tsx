@@ -116,7 +116,7 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
             <div>
               <h3>OpenStreetMap summits (ODbL)</h3>
               <p>
-                Hiking mode marks named summits in Bavaria with an elevation tag, taken from{' '}
+                Summit markers show named summits in Bavaria with an elevation tag, taken from{' '}
                 <strong>OpenStreetMap</strong> and stored as a small list in the app. © OpenStreetMap
                 contributors, available under the Open Database License (ODbL).
               </p>

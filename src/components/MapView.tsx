@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { CircleAlert } from 'lucide-react';
-import type { AppMode, OverlayInfo, Place, SurfaceStyle } from '../types';
+import { CircleAlert, GripVertical } from 'lucide-react';
+import type { CompareState, OverlayInfo, Place, SurfaceStyle } from '../types';
+import { STYLE_META } from '../types';
+import { CITIES, CITY_MIN_ZOOM, type City } from '../data/cities';
 import { WMS_DOP20, WMS_HISTORIC, WMS_RELIEF, fetchHeightGridForBounds } from '../lib/api';
 import { buildHeightOverlay } from '../lib/heightOverlay';
 import type { MeasureMode, MeasurePoint } from '../lib/measure';
@@ -34,9 +36,10 @@ interface MapViewProps {
   active: boolean;
   place: Place;
   style: SurfaceStyle;
-  mode: AppMode;
-  /** Height colours layer on top of the chosen surface. Same look in every mode. */
+  /** Height colours layer on top of the chosen surface. */
   colors: boolean;
+  /** When set, the map is split: left surface on the left, right surface on the right. */
+  compare: CompareState | null;
   initialView: InitialMapView;
   flyRequest: FlyRequest | null;
   measureActive: boolean;
@@ -44,12 +47,14 @@ interface MapViewProps {
   measurePoints: MeasurePoint[];
   onPick(lat: number, lon: number): void;
   onSummitPick(summit: Summit): void;
+  onCityPick(city: City): void;
   onMeasurePoint(lat: number, lon: number): void;
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
   /** Reports the current 2D map centre and zoom after each move. */
   onViewport(view: MapViewport): void;
+  onSplitChange?(split: number): void;
 }
 
 type LngLatBox = [[number, number], [number, number], [number, number], [number, number]];
@@ -65,7 +70,9 @@ interface MapApi {
   scheduleRefresh(delay?: number): void;
   refreshOverlay(): void;
   refreshSummits(): void;
+  refreshCities(): void;
   refreshMeasure(): void;
+  syncCompare(): void;
 }
 
 const BAVARIA_BOUNDS: [[number, number], [number, number]] = [
@@ -148,6 +155,25 @@ function buildStyle(): Record<string, unknown> {
   };
 }
 
+function setVisOn(map: MapLibreMap, id: string, visible: boolean): void {
+  try {
+    const want = visible ? 'visible' : 'none';
+    if (map.getLayoutProperty(id, 'visibility') !== want) map.setLayoutProperty(id, 'visibility', want);
+  } catch {
+    // Layer may not exist yet while the style is still loading.
+  }
+}
+
+/** Show exactly one base surface on a map: aerial photo, LiDAR relief or historical map. */
+function applyLook(map: MapLibreMap, look: SurfaceStyle, zoom: number): void {
+  setVisOn(map, 'dop20', look === 'aerial');
+  setVisOn(map, 'relief', look === 'lidar');
+  const hist = look === 'historic';
+  const wantUr = hist && zoom >= HIST_SPLIT_ZOOM;
+  setVisOn(map, 'hist-pos', hist && !wantUr);
+  setVisOn(map, 'hist-ur', wantUr);
+}
+
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {
@@ -157,17 +183,29 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+function makePinElement(): HTMLDivElement {
+  const pinEl = document.createElement('div');
+  pinEl.className = 'map-pin';
+  pinEl.setAttribute('aria-hidden', 'true');
+  const pulse = document.createElement('span');
+  pulse.className = 'map-pin__pulse';
+  const dot = document.createElement('span');
+  dot.className = 'map-pin__dot';
+  pinEl.append(pulse, dot);
+  return pinEl;
+}
+
 /**
- * The main 2D map: official WMS imagery tiles you can pan and zoom freely across Bavaria,
- * an optional height colour overlay (same colours in every mode), summit markers in hiking
- * mode, and the measure line or area.
+ * The main 2D map: official WMS imagery you can pan and zoom freely across Bavaria, city
+ * and summit markers, the optional height colour overlay, the measure line or area, and a
+ * split view that compares two surfaces with a divider you can pull left and right.
  */
 export function MapView({
   active,
   place,
   style,
-  mode,
   colors,
+  compare,
   initialView,
   flyRequest,
   measureActive,
@@ -175,35 +213,50 @@ export function MapView({
   measurePoints,
   onPick,
   onSummitPick,
+  onCityPick,
   onMeasurePoint,
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
   onViewport,
+  onSplitChange,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const compareContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const compareMapRef = useRef<MapLibreMap | null>(null);
   const pinRef = useRef<Marker | null>(null);
+  const comparePinRef = useRef<Marker | null>(null);
   const summitMarkersRef = useRef<Marker[]>([]);
+  const compareSummitMarkersRef = useRef<Marker[]>([]);
+  const cityMarkersRef = useRef<Marker[]>([]);
+  const compareCityMarkersRef = useRef<Marker[]>([]);
   const summitSeqRef = useRef(0);
+  const citySeqRef = useRef(0);
   const styleReadyRef = useRef(false);
+  const compareReadyRef = useRef(false);
   const overlayLayerRef = useRef(false);
   const overlaySeqRef = useRef(0);
   const overlayAbortRef = useRef<AbortController | null>(null);
   const overlayTimerRef = useRef<number | null>(null);
   const overlayCacheRef = useRef<Map<string, CachedOverlay>>(new Map());
   const apiRef = useRef<MapApi | null>(null);
+  const splitDragRef = useRef(false);
+  const splitRef = useRef(0.5);
+  const [split, setSplit] = useState(0.5);
+  splitRef.current = split;
   const [failed, setFailed] = useState(false);
 
   const propsRef = useRef({
     active,
     style,
-    mode,
     colors,
+    compare,
     measureActive,
     measureMode,
     onPick,
     onSummitPick,
+    onCityPick,
     onMeasurePoint,
     onOverlayInfo,
     onOverlayLoading,
@@ -213,12 +266,13 @@ export function MapView({
   propsRef.current = {
     active,
     style,
-    mode,
     colors,
+    compare,
     measureActive,
     measureMode,
     onPick,
     onSummitPick,
+    onCityPick,
     onMeasurePoint,
     onOverlayInfo,
     onOverlayLoading,
@@ -233,7 +287,7 @@ export function MapView({
   const placeRef = useRef(place);
   placeRef.current = place;
 
-  // Mount once: create the map, pin, overlay, summit and measure logic.
+  // Mount once: create the map, pin, overlay, marker and measure logic.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -264,31 +318,37 @@ export function MapView({
     mapRef.current = map;
     map.addControl(new NavigationControl({ showCompass: true, visualizePitch: false }), 'bottom-right');
 
-    const setVis = (id: string, visible: boolean) => {
-      if (!styleReadyRef.current) return;
-      try {
-        const want = visible ? 'visible' : 'none';
-        if (map.getLayoutProperty(id, 'visibility') !== want) map.setLayoutProperty(id, 'visibility', want);
-      } catch {
-        // Layer may not exist yet while the style is still loading.
-      }
-    };
-
     const syncHist = () => {
       if (!styleReadyRef.current) return;
-      const hist = propsRef.current.style === 'historic';
+      const current = propsRef.current;
+      const look = current.compare ? current.compare.right : current.style;
+      const hist = look === 'historic';
       const wantUr = hist && map.getZoom() >= HIST_SPLIT_ZOOM;
-      setVis('hist-pos', hist && !wantUr);
-      setVis('hist-ur', wantUr);
+      setVisOn(map, 'hist-pos', hist && !wantUr);
+      setVisOn(map, 'hist-ur', wantUr);
+    };
+
+    const syncCompareFromMain = () => {
+      const cm = compareMapRef.current;
+      if (!cm || !compareReadyRef.current) return;
+      cm.jumpTo({
+        center: map.getCenter(),
+        zoom: map.getZoom(),
+        bearing: map.getBearing(),
+        pitch: map.getPitch(),
+      });
     };
 
     const syncLayers = () => {
       if (!styleReadyRef.current) return;
       const current = propsRef.current;
-      setVis('dop20', current.style === 'aerial');
-      setVis('relief', current.style === 'lidar');
-      syncHist();
-      if (overlayLayerRef.current) setVis('height-overlay', current.colors);
+      const mainLook = current.compare ? current.compare.right : current.style;
+      applyLook(map, mainLook, map.getZoom());
+      if (overlayLayerRef.current) setVisOn(map, 'height-overlay', current.colors && !current.compare);
+      const cm = compareMapRef.current;
+      if (cm && compareReadyRef.current && current.compare) {
+        applyLook(cm, current.compare.left, map.getZoom());
+      }
     };
 
     const applyOverlay = (entry: CachedOverlay) => {
@@ -317,14 +377,14 @@ export function MapView({
           | undefined;
         source?.updateImage({ url: entry.url, coordinates: entry.coordinates });
       }
-      setVis('height-overlay', current.colors);
+      setVisOn(map, 'height-overlay', current.colors && !current.compare);
       current.onOverlayInfo(entry.info);
       current.onOverlayLoading(false);
     };
 
     const refreshOverlay = async () => {
       const current = propsRef.current;
-      if (!current.active || !current.colors || !styleReadyRef.current) return;
+      if (!current.active || !current.colors || current.compare || !styleReadyRef.current) return;
       const bounds = map.getBounds();
       const west = Math.max(DATA_WEST, bounds.getWest());
       const east = Math.min(DATA_EAST, bounds.getEast());
@@ -349,7 +409,7 @@ export function MapView({
         const box = await fetchHeightGridForBounds({ west, south, east, north }, OVERLAY_N, controller.signal);
         if (controller.signal.aborted || seq !== overlaySeqRef.current) return;
         if (box.validCount === 0) {
-          if (overlayLayerRef.current) setVis('height-overlay', false);
+          if (overlayLayerRef.current) setVisOn(map, 'height-overlay', false);
           current.onOverlayInfo(null);
           current.onOverlayLoading(false);
           return;
@@ -386,38 +446,20 @@ export function MapView({
       }
     };
 
-    const clearSummitMarkers = () => {
-      for (const marker of summitMarkersRef.current) marker.remove();
-      summitMarkersRef.current = [];
+    const allMaps = (): MapLibreMap[] => {
+      const list: MapLibreMap[] = [map];
+      const cm = compareMapRef.current;
+      if (cm && compareReadyRef.current) list.push(cm);
+      return list;
     };
 
-    const refreshSummits = async () => {
-      const seq = ++summitSeqRef.current;
-      if (!styleReadyRef.current) return;
-      if (propsRef.current.mode !== 'hiking' || propsRef.current.measureActive) {
-        clearSummitMarkers();
-        return;
-      }
-      const list = await loadSummits();
-      if (seq !== summitSeqRef.current || propsRef.current.mode !== 'hiking' || propsRef.current.measureActive) return;
-      clearSummitMarkers();
-      if (list.length === 0) return;
+    const clearMarkers = (ref: { current: Marker[] }) => {
+      for (const marker of ref.current) marker.remove();
+      ref.current = [];
+    };
 
-      const bounds = map.getBounds();
-      const zoom = map.getZoom();
-      const limit = zoom < 9 ? 12 : zoom < 10.5 ? 18 : zoom < 12 ? 26 : zoom < 13.5 ? 36 : zoom < 15 ? 46 : 58;
-      const padLon = (bounds.getEast() - bounds.getWest()) * 0.04;
-      const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.04;
-      const items = summitsInBounds(
-        {
-          west: bounds.getWest() - padLon,
-          east: bounds.getEast() + padLon,
-          south: bounds.getSouth() - padLat,
-          north: bounds.getNorth() + padLat,
-        },
-        limit,
-      );
-      for (const summit of items) {
+    const addSummitMarkers = (target: MapLibreMap, list: Summit[], store: { current: Marker[] }) => {
+      for (const summit of list) {
         const el = document.createElement('button');
         el.type = 'button';
         el.className = 'summit-marker';
@@ -443,14 +485,95 @@ export function MapView({
           event.stopPropagation();
           propsRef.current.onSummitPick(summit);
         });
-        const marker = new Marker({ element: el, anchor: 'bottom' }).setLngLat([summit.lon, summit.lat]).addTo(map);
-        summitMarkersRef.current.push(marker);
+        const marker = new Marker({ element: el, anchor: 'bottom' }).setLngLat([summit.lon, summit.lat]).addTo(target);
+        store.current.push(marker);
+      }
+    };
+
+    const refreshSummits = async () => {
+      const seq = ++summitSeqRef.current;
+      if (!styleReadyRef.current) return;
+      if (propsRef.current.measureActive) {
+        clearMarkers(summitMarkersRef);
+        clearMarkers(compareSummitMarkersRef);
+        return;
+      }
+      const list = await loadSummits();
+      if (seq !== summitSeqRef.current || propsRef.current.measureActive) return;
+      clearMarkers(summitMarkersRef);
+      clearMarkers(compareSummitMarkersRef);
+      if (list.length === 0) return;
+
+      const bounds = map.getBounds();
+      const zoom = map.getZoom();
+      const limit = zoom < 8 ? 8 : zoom < 9 ? 12 : zoom < 10.5 ? 18 : zoom < 12 ? 26 : zoom < 13.5 ? 36 : zoom < 15 ? 46 : 58;
+      const padLon = (bounds.getEast() - bounds.getWest()) * 0.04;
+      const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.04;
+      const items = summitsInBounds(
+        {
+          west: bounds.getWest() - padLon,
+          east: bounds.getEast() + padLon,
+          south: bounds.getSouth() - padLat,
+          north: bounds.getNorth() + padLat,
+        },
+        limit,
+      );
+      for (const target of allMaps()) {
+        addSummitMarkers(target, items, target === map ? summitMarkersRef : compareSummitMarkersRef);
+      }
+    };
+
+    const addCityMarkers = (target: MapLibreMap, list: City[], store: { current: Marker[] }) => {
+      for (const city of list) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = `city-marker city-marker--t${city.tier}`;
+        el.title = `${city.name} — show this city`;
+        el.setAttribute('aria-label', `City ${city.name}. Show this city.`);
+        const dot = document.createElement('span');
+        dot.className = 'city-marker__dot';
+        const label = document.createElement('span');
+        label.className = 'city-marker__label';
+        label.textContent = city.name;
+        el.append(dot, label);
+        el.addEventListener('click', (event) => {
+          event.stopPropagation();
+          propsRef.current.onCityPick(city);
+        });
+        const marker = new Marker({ element: el, anchor: 'center' }).setLngLat([city.lon, city.lat]).addTo(target);
+        store.current.push(marker);
+      }
+    };
+
+    const refreshCities = () => {
+      const seq = ++citySeqRef.current;
+      if (!styleReadyRef.current) return;
+      clearMarkers(cityMarkersRef);
+      clearMarkers(compareCityMarkersRef);
+      const zoom = map.getZoom();
+      if (zoom < CITY_MIN_ZOOM[1]) return;
+      const bounds = map.getBounds();
+      const padLon = (bounds.getEast() - bounds.getWest()) * 0.08;
+      const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.08;
+      const items = CITIES.filter(
+        (city) =>
+          zoom >= CITY_MIN_ZOOM[city.tier] &&
+          city.lon >= bounds.getWest() - padLon &&
+          city.lon <= bounds.getEast() + padLon &&
+          city.lat >= bounds.getSouth() - padLat &&
+          city.lat <= bounds.getNorth() + padLat,
+      );
+      if (seq !== citySeqRef.current) return;
+      for (const target of allMaps()) {
+        addCityMarkers(target, items, target === map ? cityMarkersRef : compareCityMarkersRef);
       }
     };
 
     const setGeo = (id: string, data: unknown) => {
-      const source = map.getSource(id) as GeoJSONSource | undefined;
-      source?.setData(data as never);
+      for (const target of allMaps()) {
+        const source = target.getSource(id) as GeoJSONSource | undefined;
+        source?.setData(data as never);
+      }
     };
 
     // Draw the measure line, polygon and corner points.
@@ -496,46 +619,37 @@ export function MapView({
         if (!styleReadyRef.current) return;
         syncLayers();
         const current = propsRef.current;
-        if (current.active && current.colors) void refreshOverlay();
+        if (current.active && current.colors && !current.compare) void refreshOverlay();
         void refreshSummits();
+        refreshCities();
       }, delay);
     };
 
-    apiRef.current = { syncLayers, scheduleRefresh, refreshOverlay, refreshSummits, refreshMeasure };
-
-    map.on('load', () => {
-      styleReadyRef.current = true;
-      if (initial.bounds) {
-        map.fitBounds(initial.bounds, { padding: fitPadding(), maxZoom: 17, duration: 0 });
-      } else if (initial.fitBavaria) {
-        map.fitBounds(BAVARIA_BOUNDS, { padding: 28, duration: 0 });
-      }
-      reportViewport();
-      // Measure geometry sits above the height colours.
-      map.addSource('measure-area', { type: 'geojson', data: EMPTY_GEOJSON as never });
-      map.addSource('measure-line', { type: 'geojson', data: EMPTY_GEOJSON as never });
-      map.addSource('measure-points', { type: 'geojson', data: EMPTY_GEOJSON as never });
-      map.addLayer({
+    const addMeasureLayers = (target: MapLibreMap) => {
+      target.addSource('measure-area', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      target.addSource('measure-line', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      target.addSource('measure-points', { type: 'geojson', data: EMPTY_GEOJSON as never });
+      target.addLayer({
         id: 'measure-area',
         type: 'fill',
         source: 'measure-area',
         paint: { 'fill-color': '#d9f36b', 'fill-opacity': 0.2 },
       });
-      map.addLayer({
+      target.addLayer({
         id: 'measure-line-casing',
         type: 'line',
         source: 'measure-line',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#fbf8f1', 'line-width': 6.5, 'line-opacity': 0.92 },
       });
-      map.addLayer({
+      target.addLayer({
         id: 'measure-line',
         type: 'line',
         source: 'measure-line',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#102a20', 'line-width': 2.8 },
       });
-      map.addLayer({
+      target.addLayer({
         id: 'measure-points',
         type: 'circle',
         source: 'measure-points',
@@ -546,9 +660,89 @@ export function MapView({
           'circle-stroke-width': 2.2,
         },
       });
+    };
+
+    const destroyCompare = () => {
+      clearMarkers(compareSummitMarkersRef);
+      clearMarkers(compareCityMarkersRef);
+      comparePinRef.current?.remove();
+      comparePinRef.current = null;
+      compareReadyRef.current = false;
+      if (compareMapRef.current) {
+        compareMapRef.current.remove();
+        compareMapRef.current = null;
+      }
+    };
+
+    /** Create the second map when compare turns on, or drop it when compare turns off. */
+    const syncCompare = () => {
+      const current = propsRef.current;
+      const el = compareContainerRef.current;
+      if (current.compare && el) {
+        if (!compareMapRef.current) {
+          let cm: MapLibreMap;
+          try {
+            cm = new MapLibreMap({
+              container: el,
+              center: map.getCenter(),
+              zoom: map.getZoom(),
+              minZoom: 6,
+              maxZoom: 19,
+              maxBounds: MAX_BOUNDS,
+              attributionControl: false,
+              interactive: false,
+              renderWorldCopies: false,
+              fadeDuration: 130,
+              style: buildStyle() as never,
+            });
+          } catch (err) {
+            console.error('Compare map failed to start', err);
+            return;
+          }
+          compareMapRef.current = cm;
+          cm.on('load', () => {
+            if (compareMapRef.current !== cm) return;
+            compareReadyRef.current = true;
+            const cur = propsRef.current;
+            if (cur.compare) applyLook(cm, cur.compare.left, map.getZoom());
+            addMeasureLayers(cm);
+            cm.jumpTo({
+              center: map.getCenter(),
+              zoom: map.getZoom(),
+              bearing: map.getBearing(),
+              pitch: map.getPitch(),
+            });
+            comparePinRef.current = new Marker({ element: makePinElement(), anchor: 'center' })
+              .setLngLat([placeRef.current.lon, placeRef.current.lat])
+              .addTo(cm);
+            refreshMeasure();
+            void refreshSummits();
+            refreshCities();
+          });
+        } else if (compareReadyRef.current) {
+          applyLook(compareMapRef.current, current.compare.left, map.getZoom());
+        }
+      } else if (!current.compare) {
+        destroyCompare();
+      }
+    };
+
+    apiRef.current = { syncLayers, scheduleRefresh, refreshOverlay, refreshSummits, refreshCities, refreshMeasure, syncCompare };
+
+    map.on('load', () => {
+      styleReadyRef.current = true;
+      if (initial.bounds) {
+        map.fitBounds(initial.bounds, { padding: fitPadding(), maxZoom: 17, duration: 0 });
+      } else if (initial.fitBavaria) {
+        map.fitBounds(BAVARIA_BOUNDS, { padding: 28, duration: 0 });
+      }
+      reportViewport();
+      // Measure geometry sits above the height colours.
+      addMeasureLayers(map);
       syncLayers();
       refreshMeasure();
       scheduleRefresh(0);
+      syncCompare();
     });
     map.on('click', (event) => {
       const current = propsRef.current;
@@ -558,6 +752,9 @@ export function MapView({
       }
       current.onPick(event.lngLat.lat, event.lngLat.lng);
     });
+    map.on('move', () => {
+      syncCompareFromMain();
+    });
     map.on('moveend', () => {
       reportViewport();
       scheduleRefresh();
@@ -565,21 +762,14 @@ export function MapView({
     map.on('zoom', () => syncHist());
 
     // Pin marker follows the selected place.
-    const pinEl = document.createElement('div');
-    pinEl.className = 'map-pin';
-    pinEl.setAttribute('aria-hidden', 'true');
-    const pulse = document.createElement('span');
-    pulse.className = 'map-pin__pulse';
-    const dot = document.createElement('span');
-    dot.className = 'map-pin__dot';
-    pinEl.append(pulse, dot);
-    const marker = new Marker({ element: pinEl, anchor: 'center' })
+    const marker = new Marker({ element: makePinElement(), anchor: 'center' })
       .setLngLat([placeRef.current.lon, placeRef.current.lat])
       .addTo(map);
     pinRef.current = marker;
 
     const observer = new ResizeObserver(() => {
       map.resize();
+      compareMapRef.current?.resize();
       scheduleRefresh(240);
     });
     observer.observe(container);
@@ -590,7 +780,10 @@ export function MapView({
       overlayAbortRef.current?.abort();
       overlaySeqRef.current++;
       summitSeqRef.current++;
-      clearSummitMarkers();
+      citySeqRef.current++;
+      destroyCompare();
+      clearMarkers(summitMarkersRef);
+      clearMarkers(cityMarkersRef);
       for (const entry of overlayCacheRef.current.values()) URL.revokeObjectURL(entry.url);
       overlayCacheRef.current.clear();
       container.classList.remove('is-measuring');
@@ -605,23 +798,46 @@ export function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // React to view, surface, colour and mode changes.
+  // React to view, surface, colour and compare changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     if (active) map.resize();
+    const cm = compareMapRef.current;
+    if (cm && active) cm.resize();
     apiRef.current?.syncLayers();
-    if (active && colors) {
+    if (active && colors && !compare) {
       apiRef.current?.refreshOverlay();
-    } else if (!colors) {
+    } else if (!colors || compare) {
       overlayAbortRef.current?.abort();
       overlaySeqRef.current++;
       onOverlayInfo(null);
       onOverlayLoading(false);
     }
     apiRef.current?.refreshSummits();
+    apiRef.current?.refreshCities();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, style, mode, colors]);
+  }, [active, style, colors, compare]);
+
+  // Turn the split compare map on or off and apply the left surface.
+  useEffect(() => {
+    const api = apiRef.current;
+    if (!api) return;
+    api.syncCompare();
+    api.syncLayers();
+    api.refreshMeasure();
+    api.refreshSummits();
+    api.refreshCities();
+    if (compare) {
+      overlayAbortRef.current?.abort();
+      overlaySeqRef.current++;
+      onOverlayInfo(null);
+      onOverlayLoading(false);
+    } else if (active && colors) {
+      api.refreshOverlay();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compare]);
 
   // Measure tool: crosshair cursor, no double-click zoom, no summit markers, redraw geometry.
   useEffect(() => {
@@ -668,16 +884,105 @@ export function MapView({
   // Move the pin when the place changes.
   useEffect(() => {
     pinRef.current?.setLngLat([place.lon, place.lat]);
+    comparePinRef.current?.setLngLat([place.lon, place.lat]);
   }, [place.lat, place.lon]);
 
+  const updateSplit = (value: number) => {
+    const next = Math.min(0.9, Math.max(0.1, value));
+    setSplit(next);
+    onSplitChange?.(next);
+  };
+
+  const handleSplitDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    splitDragRef.current = true;
+  };
+
+  const handleSplitMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDragRef.current) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    updateSplit((event.clientX - rect.left) / rect.width);
+  };
+
+  const handleSplitUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    splitDragRef.current = false;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // The pointer may already be released.
+    }
+  };
+
+  const handleSplitKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      updateSplit(splitRef.current - 0.04);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      updateSplit(splitRef.current + 0.04);
+    }
+  };
+
+  const splitPercent = `${(split * 100).toFixed(2)}%`;
+  const clipPercent = `${((1 - split) * 100).toFixed(2)}%`;
+
   return (
-    <div className={`map-view ${measureActive ? 'is-measuring' : ''}`}>
+    <div className={`map-view ${measureActive ? 'is-measuring' : ''} ${compare ? 'is-comparing' : ''}`}>
       <div
         ref={containerRef}
         className="map-view__canvas"
         role="application"
         aria-label={`Map of Bavaria with a pin at ${place.name}. Drag to move, scroll or pinch to zoom, and click the map to read a height.`}
       />
+      <div
+        ref={compareContainerRef}
+        className="map-view__canvas map-view__split"
+        aria-hidden="true"
+        style={{
+          clipPath: `inset(0 ${clipPercent} 0 0)`,
+          visibility: compare ? 'visible' : 'hidden',
+        }}
+      />
+      {compare && (
+        <>
+          <span
+            className="map-split-label map-split-label--left"
+            style={{ left: splitPercent }}
+            aria-hidden="true"
+          >
+            {STYLE_META[compare.left].label}
+          </span>
+          <span
+            className="map-split-label map-split-label--right"
+            style={{ left: splitPercent }}
+            aria-hidden="true"
+          >
+            {STYLE_META[compare.right].label}
+          </span>
+          <div className="map-split" aria-hidden="false">
+            <span className="map-split__line" style={{ left: splitPercent }} aria-hidden="true" />
+            <div
+              className="map-split__handle"
+              role="slider"
+              tabIndex={0}
+              aria-label="Compare divider: move it left or right to change what each side shows"
+              aria-valuemin={10}
+              aria-valuemax={90}
+              aria-valuenow={Math.round(split * 100)}
+              style={{ left: splitPercent }}
+              onPointerDown={handleSplitDown}
+              onPointerMove={handleSplitMove}
+              onPointerUp={handleSplitUp}
+              onPointerCancel={handleSplitUp}
+              onKeyDown={handleSplitKey}
+            >
+              <GripVertical size={16} aria-hidden="true" />
+            </div>
+          </div>
+        </>
+      )}
       {failed && (
         <div className="map-fail" role="alert">
           <CircleAlert size={24} aria-hidden="true" />
