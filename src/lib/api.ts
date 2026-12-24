@@ -22,6 +22,7 @@ import {
   buildLidarTexture,
 } from './terrainArt';
 import { getArea, putArea, type AreaRecord } from './areaCache';
+import { areaColorsBlob } from './areaImages';
 
 const HEIGHT_API = 'https://geoservices.bayern.de/bvvapi/od/hoehen';
 // Same-origin helper (Vite dev/preview server, Cloudflare Pages Function, or any own host).
@@ -859,6 +860,10 @@ export async function downloadArea(place: Place, area: AreaPreset, signal?: Abor
   if (!aerial || !lidar || !historic) {
     throw new DataServiceError('The official map service did not send all images. Please try again in a moment.');
   }
+  // Height colours for the 2D map are built here from the official heights, so they open
+  // without the height service later and work offline.
+  const colors = await areaColorsBlob(heights);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const key = placeFetchKey(place, area);
   const record: AreaRecord = {
     key,
@@ -867,7 +872,7 @@ export async function downloadArea(place: Place, area: AreaPreset, signal?: Abor
     savedAt: Date.now(),
     area,
     heights,
-    images: { aerial, lidar, historic },
+    images: { aerial, lidar, historic, colors },
   };
   const ok = await putArea(record);
   if (!ok) {

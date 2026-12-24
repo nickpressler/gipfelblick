@@ -14,6 +14,10 @@ const MIN_POLAR = 0.24;
 const MAX_POLAR = 1.38;
 const MARKER_LIME = 0xd9f36b;
 const MARKER_CLAY = 0xffb26b;
+// When the centre of the view moves this far from the middle of the rendered land (22% of the
+// area), load the land around the new centre so the 3D view always renders around it.
+const FOLLOW_THRESHOLD = 0.22 * WORLD;
+const FOLLOW_DELAY = 420;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -141,6 +145,8 @@ export class TerrainScene {
   private lastClick: { x: number; y: number; t: number } | null = null;
   private recenterTimer: number | null = null;
   private pendingRecenter: { lat: number; lon: number; height: number } | null = null;
+  private followTimer: number | null = null;
+  private lastFollowAt = 0;
   private resizeObserver: ResizeObserver;
   private reducedMotion: boolean;
   private lastAzimuth = 9999;
@@ -1092,6 +1098,8 @@ export class TerrainScene {
     this.dirty = true;
     this.callbacks.onUserInteract();
 
+    this.cancelFollow();
+    this.lastFollowAt = performance.now();
     this.pendingRecenter = { lat: probe.lat, lon: probe.lon, height: probe.height };
     if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
     this.recenterTimer = window.setTimeout(() => {
@@ -1102,10 +1110,43 @@ export class TerrainScene {
     }, 260);
   }
 
+  /** After the camera settles, check whether the view centre left the rendered land. */
+  private scheduleFollowCheck(): void {
+    if (this.followTimer != null) window.clearTimeout(this.followTimer);
+    this.followTimer = window.setTimeout(() => {
+      this.followTimer = null;
+      this.checkFollow();
+    }, FOLLOW_DELAY);
+  }
+
+  private checkFollow(): void {
+    if (this.disposed || !this.payload || this.rise || this.cameraFly || this.pointerDown) return;
+    const target = this.controls.target;
+    if (Math.hypot(target.x, target.z) < FOLLOW_THRESHOLD) return;
+    // Do not ask again while a recenter request is still loading.
+    if (performance.now() - this.lastFollowAt < 1000) return;
+    const heights = this.payload.heights;
+    const x = clamp(target.x, -HALF, HALF);
+    const z = clamp(target.z, -HALF, HALF);
+    const easting = heights.bounds.minE + ((x + HALF) / WORLD) * heights.bounds.areaMeters;
+    const northing = heights.bounds.maxN - ((z + HALF) / WORLD) * heights.bounds.areaMeters;
+    const ll = utm32ToLonLat(easting, northing);
+    const height = this.sampleHeightAtWorld(x, z).meters;
+    this.lastFollowAt = performance.now();
+    this.callbacks.onUserInteract();
+    this.callbacks.onRecenter?.({ lat: ll.lat, lon: ll.lon, height });
+  }
+
+  private cancelFollow(): void {
+    if (this.followTimer != null) window.clearTimeout(this.followTimer);
+    this.followTimer = null;
+  }
+
   private cancelPendingRecenter(): void {
     if (this.recenterTimer != null) window.clearTimeout(this.recenterTimer);
     this.recenterTimer = null;
     this.pendingRecenter = null;
+    this.cancelFollow();
   }
 
   private onPointerCancel = (): void => {
@@ -1123,6 +1164,7 @@ export class TerrainScene {
 
   private onControlsChange = (): void => {
     this.dirty = true;
+    if (this.payload && !this.cameraFly && !this.rise) this.scheduleFollowCheck();
   };
 
   // ——— Frame loop ———
@@ -1155,6 +1197,7 @@ export class TerrainScene {
         this.cameraFly = null;
         flyActive = false;
         this.controls.update(dt);
+        this.scheduleFollowCheck();
       }
       if (this.keepCameraClear()) needs = true;
     }

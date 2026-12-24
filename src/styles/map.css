@@ -1193,6 +1193,31 @@
   font-weight: 730;
 }
 
+.city-marker--t3 .city-marker__label {
+  font-size: 12.2px;
+  font-weight: 700;
+}
+
+.city-marker--t4 .city-marker__label {
+  font-size: 11.4px;
+  font-weight: 660;
+  color: #22332b;
+}
+
+.city-marker--t5 .city-marker__label {
+  font-size: 10.8px;
+  font-weight: 620;
+  color: #31433a;
+}
+
+.city-marker--t3 .city-marker__dot,
+.city-marker--t4 .city-marker__dot,
+.city-marker--t5 .city-marker__dot {
+  width: 6px;
+  height: 6px;
+  border-width: 1.5px;
+}
+
 .city-marker:hover .city-marker__label,
 .city-marker:focus-visible .city-marker__label {
   color: #0f5a41;

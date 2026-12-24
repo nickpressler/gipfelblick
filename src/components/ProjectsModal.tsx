@@ -193,7 +193,7 @@ export function ProjectsModal({
               />
               <span>
                 <strong>Download this area too</strong>
-                <small>Keeps the heights and the 3D images of this map section on this device.</small>
+                <small>Keeps the heights and map images of this section on this device for 2D, height colours and 3D.</small>
               </span>
             </label>
             <button type="submit" className="btn-primary" disabled={!canSaveView}>

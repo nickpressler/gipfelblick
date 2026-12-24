@@ -162,8 +162,8 @@ export function ViewSettings({
           </button>
           <p className="vs-note">
             {areaDownloaded
-              ? 'This map section is on this device. Its 3D land opens faster and works offline.'
-              : 'Keeps the official heights and the 3D images (aerial, LiDAR, historical) of this map section on this device. Its 3D land opens faster later and works offline.'}
+              ? 'This map section is on this device. Its 2D map, height colours and 3D land open faster and work offline.'
+              : 'Keeps the official heights and the map images (aerial, LiDAR, historical) of this section on this device. Its 2D map, height colours and 3D land open faster later and work offline.'}
           </p>
         </section>
       )}

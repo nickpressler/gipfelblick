@@ -13,6 +13,8 @@ export interface AreaRecord {
     aerial: Blob | null;
     lidar: Blob | null;
     historic: Blob | null;
+    /** Height colour image for the 2D map. Older records do not have it and build it on the fly. */
+    colors?: Blob | null;
   };
 }
 

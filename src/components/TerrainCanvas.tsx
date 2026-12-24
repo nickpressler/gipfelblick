@@ -137,7 +137,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     const stamped = keepNextRef.current;
     keepNextRef.current = 0;
     // Only honour the request for a moment, so an unrelated later load does not reuse it.
-    const keepView = stamped > 0 && performance.now() - stamped < 8000;
+    const keepView = stamped > 0 && performance.now() - stamped < 20000;
     sceneRef.current?.setTerrain(terrain, keepView);
   }, [terrain]);
 

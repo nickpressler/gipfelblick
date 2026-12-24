@@ -4,13 +4,14 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 
 **Live app:** https://gipfelblick.pages.dev
 
-- **2D map first**: pan and zoom freely over all of Bavaria, with official WMS map tiles and
-  city labels like a common map app
+- **2D map first**: pan and zoom freely over all of Bavaria, with sharp official WMS map tiles
+  (1024 px per 512 px tile) and 1,200 city labels like a common map app. Click a city to jump
+  there; labels that would overlap are left out.
 - **3D toggle** when you want to tilt, spin and lift the land, with close zoom towards the
   pointer and double-click to zoom to a spot. Click the ground to move the orbit point and the
   rendered area to that spot.
-- **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool and
-  summit marker is always there.
+- **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
+  always there. Summit markers from OpenStreetMap appear only in close-up views.
 - **Compare**: pull a divider left or right to compare two map types of the same place side by
   side (for example LiDAR relief and aerial photo)
 - **Height colours**: one colour ramp with contour lines and height labels, as a layer you can
@@ -21,9 +22,9 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 - **Projects and artifacts**: save a location, a measurement or a map comparison as an artifact
   in named projects (stored in the browser). The left sidebar shows your projects and artifacts
   for one-click reopening. Copy a link that reopens the map with the artifact shown.
-- **Downloaded map sections**: keep the official heights and 3D images of the current section in
-  the browser so its 3D land opens faster later and works offline; saving an artifact offers
-  this download right away
+- **Downloaded map sections**: keep the official heights, map images and height colours of the
+  current section in the browser. Its 2D map, height colours and 3D land then open faster later
+  and work offline. Saving an artifact offers this download right away.
 - Heights from the official 1 m terrain model (DGM1)
 - Place search from OpenStreetMap (Photon)
 - Installable as an app (PWA). No account and no API key.
@@ -54,10 +55,15 @@ The static site goes to `dist/`.
   rounds, about 1.5 s), and only the texture that is shown is built: the height colours get the
   official relief image, and a base surface is built only when the colours are off. The aerial
   photo is fetched as four smaller tiles in parallel and stitched together. Other surfaces are
-  fetched on demand when you switch to them.
-- Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid and
-  the aerial, LiDAR and historical JPEGs of one place and area size. When a 3D view opens for a
-  downloaded area, it builds from that store with no network request.
+  fetched on demand when you switch to them. Clicking the ground moves the orbit point and
+  loads the land around it; when the view centre moves away from the middle of the land (by
+  zooming towards a point or double-clicking one), the land is loaded around the new centre.
+- Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid,
+  the aerial, LiDAR and historical JPEGs for the 2D map and 3D land, and a height colour PNG
+  built from the grid. On the 2D map these images sit under the live WMS tiles as a fast preview,
+  and they carry the section when offline; the height colours use the stored PNG with no height
+  request. When a 3D view opens for a downloaded area, it builds from that store with no network
+  request.
 - Measure profiles sample 32 points along the line in a single helper request. A single measured
   spot uses one point.
 - Projects and artifacts use plain browser state, and the link format uses URL parameters
@@ -98,5 +104,6 @@ helper there).
 - Maps: DOP20 aerial photos, relief, historical maps (Positionsblätter and Uraufnahme)
 - Search: OpenStreetMap via Photon
 - Summits: named peaks with elevation from OpenStreetMap (ODbL), stored in `public/data/summits.json`
+- City names, coordinates and population: OpenStreetMap (ODbL), stored in `src/data/cities.ts`
 
 This is an independent project, not an official Bavarian government site.

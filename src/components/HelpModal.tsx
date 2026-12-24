@@ -70,9 +70,9 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 Save a location, a measurement or a map comparison as an <strong>artifact</strong>{' '}
                 in a project. Your projects and artifacts show on the left side of the map. Press{' '}
                 <strong>Save</strong> and tick <strong>Download this area too</strong> to keep the
-                official heights and the 3D images of this section on your device: its 3D land
-                then opens faster and works offline. You can also download the current area from{' '}
-                <strong>View settings</strong>.
+                official heights and the map images of this section on your device: its 2D map,
+                height colours and 3D land then open faster and work offline. You can also download
+                the current area from <strong>View settings</strong>.
               </p>
             </div>
           </li>
@@ -84,7 +84,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Hiking</h3>
               <p>
-                Summit markers with names and heights stand across Bavaria. Tap one to jump to it.{' '}
+                Zoom in close to see summit markers with names and heights. Tap one to jump to it.{' '}
                 <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
                 <strong>Height colours</strong> show the ups and downs of the climb.
               </p>
@@ -158,10 +158,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           <section className="info-tile">
             <h3>City and summit markers</h3>
             <p>
-              City names mark the towns and cities of Bavaria, like on common map apps. More names
-              appear as you zoom in. Triangles with names and heights mark summits from
-              OpenStreetMap. Heights in the official terrain may differ slightly from OpenStreetMap
-              values.
+              City names mark 1,200 towns and cities of Bavaria, like on common map apps. Only the
+              largest show far out; more names appear as you zoom in, and overlapping names are
+              left out. Click or tap a name to jump to that city. Summit dots with names and
+              heights from OpenStreetMap appear only when you are zoomed in close. Heights in the
+              official terrain may differ slightly from OpenStreetMap values.
             </p>
           </section>
 
@@ -169,8 +170,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <h3>Downloaded areas and 3D</h3>
             <p>
               A downloaded area keeps the official heights and the aerial, LiDAR and historical
-              images of one map section on your device, so its 3D land opens faster later and works
-              offline.
+              images of one map section on your device. Its 2D map, height colours and 3D land
+              then open faster later and work offline.
               In 3D, <strong>Natural</strong> shows heights at true scale. <strong>Clear</strong>{' '}
               stretches them ×1.6 and <strong>Bold</strong> ×2.5, so slopes are easier to see. Beige
               areas lie outside Bavaria, where the official data stops.

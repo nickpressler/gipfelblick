@@ -75,6 +75,7 @@ interface StageProps {
   compare: CompareState | null;
   areaDownloaded: boolean;
   areaDownloading: boolean;
+  downloadKey: string | null;
   textureRev: number;
   surfaceLoading: boolean;
   pinHeight: number | null;
@@ -149,6 +150,7 @@ export function Stage({
   compare,
   areaDownloaded,
   areaDownloading,
+  downloadKey,
   textureRev,
   surfaceLoading,
   pinHeight,
@@ -333,6 +335,7 @@ export function Stage({
           style={style}
           colors={colors}
           compare={compare}
+          downloadKey={downloadKey}
           initialView={initialView}
           flyRequest={flyRequest}
           measureActive={measureActive}

@@ -116,8 +116,9 @@ export function SaveArtifactModal({
               Download this area too
             </strong>
             <small>
-              Keeps the official heights and the 3D images (aerial, LiDAR, historical) of this
-              map section on this device. Its 3D land opens faster later and works offline.
+              Keeps the official heights and the map images (aerial, LiDAR, historical) of this
+              section on this device. Its 2D map, height colours and 3D land open faster later and
+              work offline.
             </small>
           </span>
         </label>

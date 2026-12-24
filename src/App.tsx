@@ -627,7 +627,8 @@ export function App() {
       };
       setProbe(null);
       setPlace(next);
-      flyToPlace(next, 12.6);
+      const zoom = city.tier <= 2 ? 11.8 : city.tier === 3 ? 12.4 : 12.8;
+      flyToPlace(next, zoom);
     },
     [flyToPlace],
   );
@@ -949,7 +950,7 @@ export function App() {
           // Let the 3D view pick up textures that can now come from the download.
           setTextureRev((value) => value + 1);
           showToast(
-            `Area “${target.name}” (${AREA_LABEL[targetArea]}) is downloaded. Its 3D land opens faster now and works offline.`,
+            `Area “${target.name}” (${AREA_LABEL[targetArea]}) is downloaded. Its 2D map, height colours and 3D land open faster now and work offline.`,
             'success',
           );
         })
@@ -1357,6 +1358,7 @@ export function App() {
         compare={compare}
         areaDownloaded={areaDownloaded}
         areaDownloading={areaDownloading}
+        downloadKey={areaDownloaded ? areaKey : null}
         textureRev={textureRev}
         surfaceLoading={surfaceLoading}
         pinHeight={pinHeight}

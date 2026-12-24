@@ -137,7 +137,7 @@ export default defineConfig({
             handler: 'StaleWhileRevalidate',
             options: {
               cacheName: 'bavaria-wms-images',
-              expiration: { maxEntries: 420, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              expiration: { maxEntries: 240, maxAgeSeconds: 60 * 60 * 24 * 14 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

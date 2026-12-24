@@ -7,6 +7,15 @@ import type { CompareState, OverlayInfo, Place, SurfaceStyle } from '../types';
 import { STYLE_META } from '../types';
 import { CITIES, CITY_MIN_ZOOM, type City } from '../data/cities';
 import { WMS_DOP20, WMS_HISTORIC, WMS_RELIEF, fetchHeightGridForBounds } from '../lib/api';
+import { getArea } from '../lib/areaCache';
+import {
+  areaColorsInfo,
+  bboxForQuad,
+  areaColorsBlob,
+  quadForHeights,
+  type AreaBbox,
+  type AreaQuad,
+} from '../lib/areaImages';
 import { buildHeightOverlay } from '../lib/heightOverlay';
 import type { MeasureMode, MeasurePoint } from '../lib/measure';
 import type { MapViewport } from '../lib/projects';
@@ -40,6 +49,8 @@ interface MapViewProps {
   colors: boolean;
   /** When set, the map is split: left surface on the left, right surface on the right. */
   compare: CompareState | null;
+  /** Key of the downloaded map section for this place and area, or null when it is not stored. */
+  downloadKey: string | null;
   initialView: InitialMapView;
   flyRequest: FlyRequest | null;
   measureActive: boolean;
@@ -67,12 +78,38 @@ interface CachedOverlay {
 
 interface MapApi {
   syncLayers(): void;
+  syncDownloaded(): void;
   scheduleRefresh(delay?: number): void;
   refreshOverlay(): void;
   refreshSummits(): void;
   refreshCities(): void;
   refreshMeasure(): void;
   syncCompare(): void;
+}
+
+/** Images of one downloaded section, ready to show on the 2D map. */
+interface DownloadedOverlay {
+  key: string;
+  quad: AreaQuad;
+  bbox: AreaBbox;
+  urls: { aerial?: string; lidar?: string; historic?: string };
+  colors?: { url: string; coordinates: LngLatBox; info: OverlayInfo; bbox: AreaBbox };
+}
+
+const DL_STYLES: SurfaceStyle[] = ['aerial', 'lidar', 'historic'];
+const dlLayerId = (style: SurfaceStyle) => `dl-${style}`;
+const DL_WMS_PX = 1024;
+/** Summits only show in close-up views. */
+const SUMMIT_MIN_ZOOM = 13.4;
+const CITY_LABEL_EM: Record<number, number> = { 1: 8.2, 2: 7.3, 3: 6.8, 4: 6.2, 5: 5.8 };
+
+function revokeDownloaded(dl: DownloadedOverlay | null): void {
+  if (!dl) return;
+  for (const style of DL_STYLES) {
+    const url = dl.urls[style];
+    if (url) URL.revokeObjectURL(url);
+  }
+  if (dl.colors?.url) URL.revokeObjectURL(dl.colors.url);
 }
 
 const BAVARIA_BOUNDS: [[number, number], [number, number]] = [
@@ -105,10 +142,12 @@ function fitPadding(): { top: number; bottom: number; left: number; right: numbe
   return narrow ? { top: 118, bottom: 200, left: 22, right: 22 } : { top: 96, bottom: 140, left: 56, right: 56 };
 }
 
+// Each 512 px map tile asks for a 1024 px image, so the aerial photo and LiDAR relief stay
+// sharp on the 2D map even when zoomed out and on high-density screens.
 function wmsTileUrl(base: string, layer: string): string {
   return (
     `${base}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layer}&STYLES=` +
-    '&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=512&HEIGHT=512&FORMAT=image/jpeg&TRANSPARENT=FALSE'
+    `&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=${DL_WMS_PX}&HEIGHT=${DL_WMS_PX}&FORMAT=image/jpeg&TRANSPARENT=FALSE`
   );
 }
 
@@ -206,6 +245,7 @@ export function MapView({
   style,
   colors,
   compare,
+  downloadKey,
   initialView,
   flyRequest,
   measureActive,
@@ -241,6 +281,8 @@ export function MapView({
   const overlayTimerRef = useRef<number | null>(null);
   const overlayCacheRef = useRef<Map<string, CachedOverlay>>(new Map());
   const apiRef = useRef<MapApi | null>(null);
+  const downloadRef = useRef<DownloadedOverlay | null>(null);
+  const downloadSeqRef = useRef(0);
   const splitDragRef = useRef(false);
   const splitRef = useRef(0.5);
   const [split, setSplit] = useState(0.5);
@@ -349,6 +391,7 @@ export function MapView({
       if (cm && compareReadyRef.current && current.compare) {
         applyLook(cm, current.compare.left, map.getZoom());
       }
+      syncDownloaded();
     };
 
     const applyOverlay = (entry: CachedOverlay) => {
@@ -391,6 +434,23 @@ export function MapView({
       const south = Math.max(DATA_SOUTH, bounds.getSouth());
       const north = Math.min(DATA_NORTH, bounds.getNorth());
       if (!(east - west > 0.0006 && north - south > 0.0006)) return;
+
+      // A downloaded section carries its own height colour image: use it when it fills most
+      // of the view, or always when offline. No height request is sent for it.
+      const dl = downloadRef.current;
+      if (dl?.colors) {
+        const b = dl.colors.bbox;
+        const overlapW = Math.min(east, b.east) - Math.max(west, b.west);
+        const overlapH = Math.min(north, b.north) - Math.max(south, b.south);
+        const intersects = overlapW > 0 && overlapH > 0;
+        const covers = overlapW >= (east - west) * 0.5 && overlapH >= (north - south) * 0.5;
+        if (intersects && (covers || !navigator.onLine)) {
+          overlaySeqRef.current++;
+          overlayAbortRef.current?.abort();
+          applyOverlay({ url: dl.colors.url, coordinates: dl.colors.coordinates, info: dl.colors.info });
+          return;
+        }
+      }
 
       const key = `${west.toFixed(6)}|${south.toFixed(6)}|${east.toFixed(6)}|${north.toFixed(6)}`;
       const seq = ++overlaySeqRef.current;
@@ -453,6 +513,70 @@ export function MapView({
       return list;
     };
 
+    let appliedDlKey: string | null = null;
+
+    const removeDownloadedLayers = (target: MapLibreMap) => {
+      for (const style of DL_STYLES) {
+        const id = dlLayerId(style);
+        try {
+          if (target.getLayer(id)) target.removeLayer(id);
+          if (target.getSource(id)) target.removeSource(id);
+        } catch {
+          // The style may still be loading.
+        }
+      }
+    };
+
+    // Downloaded images sit under the live map tiles: they show at once as a fast preview, and
+    // when offline they are the map itself for the downloaded section.
+    const syncDownloadedFor = (target: MapLibreMap, ready: boolean, look: SurfaceStyle | undefined) => {
+      if (!ready) return;
+      const dl = downloadRef.current;
+      if (!dl || !look) {
+        removeDownloadedLayers(target);
+        return;
+      }
+      for (const style of DL_STYLES) {
+        const id = dlLayerId(style);
+        const url = dl.urls[style];
+        try {
+          if (!url) {
+            if (target.getLayer(id)) target.removeLayer(id);
+            if (target.getSource(id)) target.removeSource(id);
+            continue;
+          }
+          if (!target.getSource(id)) {
+            target.addSource(id, { type: 'image', url, coordinates: dl.quad } as never);
+            target.addLayer(
+              {
+                id,
+                type: 'raster',
+                source: id,
+                paint: { 'raster-opacity': 1, 'raster-fade-duration': 0, 'raster-resampling': 'linear' },
+              } as never,
+              target.getLayer('dop20') ? 'dop20' : undefined,
+            );
+          }
+          setVisOn(target, id, style === look);
+        } catch {
+          // Skip a layer the style cannot take yet; the next sync adds it.
+        }
+      }
+    };
+
+    const syncDownloaded = () => {
+      const current = propsRef.current;
+      const key = downloadRef.current?.key ?? null;
+      if (key !== appliedDlKey) {
+        for (const target of allMaps()) removeDownloadedLayers(target);
+        appliedDlKey = key;
+      }
+      const mainLook = current.compare ? current.compare.right : current.style;
+      syncDownloadedFor(map, styleReadyRef.current, mainLook);
+      const cm = compareMapRef.current;
+      if (cm) syncDownloadedFor(cm, compareReadyRef.current, current.compare?.left);
+    };
+
     const clearMarkers = (ref: { current: Marker[] }) => {
       for (const marker of ref.current) marker.remove();
       ref.current = [];
@@ -504,9 +628,10 @@ export function MapView({
       clearMarkers(compareSummitMarkersRef);
       if (list.length === 0) return;
 
-      const bounds = map.getBounds();
       const zoom = map.getZoom();
-      const limit = zoom < 8 ? 8 : zoom < 9 ? 12 : zoom < 10.5 ? 18 : zoom < 12 ? 26 : zoom < 13.5 ? 36 : zoom < 15 ? 46 : 58;
+      if (zoom < SUMMIT_MIN_ZOOM) return;
+      const limit = zoom < 14 ? 14 : zoom < 15 ? 22 : zoom < 16 ? 34 : zoom < 17 ? 46 : 58;
+      const bounds = map.getBounds();
       const padLon = (bounds.getEast() - bounds.getWest()) * 0.04;
       const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.04;
       const items = summitsInBounds(
@@ -553,16 +678,37 @@ export function MapView({
       const zoom = map.getZoom();
       if (zoom < CITY_MIN_ZOOM[1]) return;
       const bounds = map.getBounds();
-      const padLon = (bounds.getEast() - bounds.getWest()) * 0.08;
-      const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.08;
-      const items = CITIES.filter(
-        (city) =>
-          zoom >= CITY_MIN_ZOOM[city.tier] &&
-          city.lon >= bounds.getWest() - padLon &&
-          city.lon <= bounds.getEast() + padLon &&
-          city.lat >= bounds.getSouth() - padLat &&
-          city.lat <= bounds.getNorth() + padLat,
-      );
+      const padLon = (bounds.getEast() - bounds.getWest()) * 0.05;
+      const padLat = (bounds.getNorth() - bounds.getSouth()) * 0.05;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      const placed: Array<{ x0: number; y0: number; x1: number; y1: number }> = [];
+      const items: City[] = [];
+      // CITIES is ordered big to small, so the most important names win when labels collide.
+      for (const city of CITIES) {
+        if (zoom < CITY_MIN_ZOOM[city.tier]) continue;
+        if (
+          city.lon < bounds.getWest() - padLon ||
+          city.lon > bounds.getEast() + padLon ||
+          city.lat < bounds.getSouth() - padLat ||
+          city.lat > bounds.getNorth() + padLat
+        ) {
+          continue;
+        }
+        const p = map.project([city.lon, city.lat]);
+        if (p.x < -60 || p.y < -20 || p.x > width + 160 || p.y > height + 20) continue;
+        const box = {
+          x0: p.x - 9,
+          y0: p.y - 10,
+          x1: p.x + 18 + city.name.length * CITY_LABEL_EM[city.tier],
+          y1: p.y + 10,
+        };
+        if (placed.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) {
+          continue;
+        }
+        placed.push(box);
+        items.push(city);
+      }
       if (seq !== citySeqRef.current) return;
       for (const target of allMaps()) {
         addCityMarkers(target, items, target === map ? cityMarkersRef : compareCityMarkersRef);
@@ -718,6 +864,7 @@ export function MapView({
             refreshMeasure();
             void refreshSummits();
             refreshCities();
+            syncDownloaded();
           });
         } else if (compareReadyRef.current) {
           applyLook(compareMapRef.current, current.compare.left, map.getZoom());
@@ -727,7 +874,16 @@ export function MapView({
       }
     };
 
-    apiRef.current = { syncLayers, scheduleRefresh, refreshOverlay, refreshSummits, refreshCities, refreshMeasure, syncCompare };
+    apiRef.current = {
+      syncLayers,
+      syncDownloaded,
+      scheduleRefresh,
+      refreshOverlay,
+      refreshSummits,
+      refreshCities,
+      refreshMeasure,
+      syncCompare,
+    };
 
     map.on('load', () => {
       styleReadyRef.current = true;
@@ -781,6 +937,10 @@ export function MapView({
       overlaySeqRef.current++;
       summitSeqRef.current++;
       citySeqRef.current++;
+      downloadSeqRef.current++;
+      const dl = downloadRef.current;
+      downloadRef.current = null;
+      revokeDownloaded(dl);
       destroyCompare();
       clearMarkers(summitMarkersRef);
       clearMarkers(cityMarkersRef);
@@ -818,6 +978,74 @@ export function MapView({
     apiRef.current?.refreshCities();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, style, colors, compare]);
+
+  // Load the images of a downloaded map section so the 2D map and its height colours use them.
+  useEffect(() => {
+    const seq = ++downloadSeqRef.current;
+    if (!downloadKey) {
+      const old = downloadRef.current;
+      if (old) {
+        downloadRef.current = null;
+        revokeDownloaded(old);
+        apiRef.current?.syncDownloaded();
+        const current = propsRef.current;
+        if (current.active && current.colors && !current.compare) apiRef.current?.refreshOverlay();
+      }
+      return;
+    }
+    if (downloadRef.current?.key === downloadKey) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const record = await getArea(downloadKey);
+        if (cancelled || seq !== downloadSeqRef.current) return;
+        if (!record) return;
+        const urls: DownloadedOverlay['urls'] = {};
+        if (record.images.aerial) urls.aerial = URL.createObjectURL(record.images.aerial);
+        if (record.images.lidar) urls.lidar = URL.createObjectURL(record.images.lidar);
+        if (record.images.historic) urls.historic = URL.createObjectURL(record.images.historic);
+        let colorsBlob: Blob | null = record.images.colors ?? null;
+        if (!colorsBlob) {
+          try {
+            colorsBlob = await areaColorsBlob(record.heights);
+          } catch {
+            colorsBlob = null;
+          }
+        }
+        if (cancelled || seq !== downloadSeqRef.current) {
+          for (const style of DL_STYLES) {
+            const url = urls[style];
+            if (url) URL.revokeObjectURL(url);
+          }
+          return;
+        }
+        const quad = quadForHeights(record.heights);
+        const bbox = bboxForQuad(quad);
+        const colorsUrl = colorsBlob ? URL.createObjectURL(colorsBlob) : null;
+        const next: DownloadedOverlay = {
+          key: downloadKey,
+          quad,
+          bbox,
+          urls,
+          colors: colorsUrl
+            ? { url: colorsUrl, coordinates: quad, info: areaColorsInfo(record.heights), bbox }
+            : undefined,
+        };
+        const old = downloadRef.current;
+        downloadRef.current = next;
+        revokeDownloaded(old);
+        apiRef.current?.syncDownloaded();
+        const current = propsRef.current;
+        if (current.active && current.colors && !current.compare) apiRef.current?.refreshOverlay();
+      } catch {
+        // A broken download is ignored here; the live map still works.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [downloadKey]);
 
   // Turn the split compare map on or off and apply the left surface.
   useEffect(() => {
