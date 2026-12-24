@@ -51,7 +51,8 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <p>
                 Official aerial imagery of Bavaria from the public DOP20 web map service. Shown on
                 the 2D map as 512-pixel map tiles and draped over the 3D land at high resolution:
-                2048 pixels per view on tablets and desktops, 1536 on phones.
+                sharp 1024-pixel tiles, 4096 pixels across the view on tablets and desktops and
+                3072 on phones, near the middle first.
               </p>
             </div>
           </section>

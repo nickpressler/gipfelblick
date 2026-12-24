@@ -52,16 +52,24 @@ The static site goes to `dist/`.
   hillshade showing through for fine detail. Finished overlays are cached as images per area, so
   turning the colours back on is instant.
 - A pin height is a single 1-point helper request (about 1 s).
-- 3D loads only when you switch it on, around the middle of the 2D map: heights use 19 batches of
-  500 points with 10 in flight (two rounds, about 1.5 s), and only the texture that is shown is
-  built: the height colours get the official relief image, and a base surface is built only when
-  the colours are off. The aerial photo is fetched as four smaller tiles in parallel and stitched
-  together. Other surfaces are fetched on demand when you switch to them. Each area covers
-  5 × 5 km (close), 8 × 8 km (balanced, default) or 12 × 12 km (wide) on the same 97 × 97 height
-  grid, with 1536 px textures on larger screens and 1280 px on phones: the land is wider and
-  lighter to load and draw, with less detail per metre at the edges. Hold the ground to move the
-  orbit point and load the land around it; zooming, double-clicking and single clicks never
-  reload the land.
+- 3D loads only when you switch it on, around the middle of the 2D map, in three steps:
+  - **First land**: a 17 × 17 coarse height grid plus the pin (290 points, one helper request)
+    and a quick 512 px base image of the surface that is shown (height colours are built locally
+    from official relief, with no image request). The land appears on screen as soon as these
+    two arrive, about half as long as waiting for the full grid.
+  - **Sharp tiles**: the aerial, LiDAR and historical images follow as sharp 1024 px tiles,
+    starting in the middle and moving outwards, so far tiles never delay the land you look at.
+    Larger screens use a 4 × 4 grid (4096 px across, about 2 m per pixel on 8 km), phones use
+    3 × 3 (3072 px across). Each tile is its own small mesh, so it appears the moment it arrives
+    and its texture upload does not stall the view. Other surfaces are fetched on demand when you
+    switch to them.
+  - **Fine heights**: the full 97 × 97 grid fills in with 500-point batches, 10 in flight,
+    nearest the middle first. Coarse points are reused, so no spot is asked for twice. The land
+    is rebuilt in place at full detail without moving the camera, and sharp tiles stay as they
+    are.
+  Each area covers 5 × 5 km (close), 8 × 8 km (balanced, default) or 12 × 12 km (wide) on the
+  same 97 × 97 grid. Hold the ground to move the orbit point and load the land around it;
+  zooming, double-clicking and single clicks never reload the land.
 - Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid,
   the aerial, LiDAR and historical JPEGs (1536 px, or 1280 px on phones) for the 2D map and 3D
   land, and a height colour PNG built from the grid. On the 2D map these images sit under the

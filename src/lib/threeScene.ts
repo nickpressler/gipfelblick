@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { ProbeInfo, TerrainPayload, TerrainSurface } from '../types';
+import type { ProbeInfo, SurfaceStyle, TerrainPayload, TerrainSurface } from '../types';
+import { DETAIL_TILES } from './terrainArt';
 import { utm32ToLonLat } from './geo';
 
 const WORLD = 10;
@@ -61,6 +62,15 @@ interface ProbeState extends ProbeInfo {
   world: THREE.Vector3;
 }
 
+interface DetailEntry {
+  col: number;
+  row: number;
+  group: THREE.Group;
+  mesh: THREE.Mesh;
+  texture: THREE.CanvasTexture;
+  material: THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
+}
+
 function makePin(color: number, stemHeight: number): THREE.Group {
   const group = new THREE.Group();
   const outlineMat = new THREE.MeshBasicMaterial({ color: 0x0b211b, toneMapped: false });
@@ -118,6 +128,8 @@ export class TerrainScene {
   private shadowMaterial: THREE.ShadowMaterial;
 
   private textures: Partial<Record<TerrainSurface, THREE.CanvasTexture>> = {};
+  private detailEntries: Partial<Record<SurfaceStyle, DetailEntry[]>> = {};
+  private shownStyle: TerrainSurface | null = null;
   private style: TerrainSurface = 'aerial';
   private payload: TerrainPayload | null = null;
   private exaggeration = 1;
@@ -273,23 +285,52 @@ export class TerrainScene {
   // ——— Public API ———
 
   setTerrain(payload: TerrainPayload, keepView = false): void {
-    const hadTerrain = !!this.payload;
-    const samePlace = hadTerrain && this.payload?.placeKey === payload.placeKey;
+    const prev = this.payload;
+    const hadTerrain = !!prev;
+    const samePlace = hadTerrain && prev?.placeKey === payload.placeKey;
+    // A quiet update is the same land with finer heights: keep the sharp tile textures.
+    const quietRefine =
+      hadTerrain && samePlace && keepView && payload.quiet === true && prev?.details === payload.details;
     this.payload = payload;
     this.cancelHold();
 
     this.clearProbeInternal();
     this.clearMeshes();
-    this.disposeTextures();
-
-    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
-      const canvas = payload.textures[style];
-      if (canvas) this.textures[style] = this.createTexture(canvas);
+    if (quietRefine) {
+      for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
+        const canvas = payload.textures[style];
+        const existing = this.textures[style];
+        if (!canvas) {
+          if (existing) {
+            existing.dispose();
+            delete this.textures[style];
+          }
+          continue;
+        }
+        if (!existing || existing.image !== canvas) {
+          existing?.dispose();
+          this.textures[style] = this.createTexture(canvas);
+        }
+      }
+    } else {
+      this.clearDetails();
+      this.disposeTextures();
+      for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
+        const canvas = payload.textures[style];
+        if (canvas) this.textures[style] = this.createTexture(canvas);
+      }
     }
 
     this.updateHeightScale();
     this.buildTopAndWalls();
     this.applyMaterial();
+    if (quietRefine) {
+      for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
+        const list = this.detailEntries[style];
+        if (list) for (const entry of list) this.updateTileGeometry(entry, entry.col, entry.row);
+      }
+    }
+    this.syncDetail();
     this.updateFocusMarker();
     this.focusMarker.visible = false;
     this.renderer.shadowMap.needsUpdate = true;
@@ -320,6 +361,7 @@ export class TerrainScene {
     if (this.style === style) return;
     this.style = style;
     this.applyMaterial();
+    this.syncDetail();
   }
 
   /** Pick up textures that were built after the terrain loaded (lazy surface loading). */
@@ -330,13 +372,15 @@ export class TerrainScene {
     for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
       const canvas = payload.textures[style];
       if (!canvas) continue;
-      const existing = this.textures[style];
+            const existing = this.textures[style];
       if (existing && existing.image === canvas) continue;
+
       existing?.dispose();
       this.textures[style] = this.createTexture(canvas);
       changed = true;
     }
     if (changed) this.applyMaterial();
+    this.syncDetail();
   }
 
   setExaggeration(value: number): void {
@@ -431,6 +475,7 @@ export class TerrainScene {
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
     this.clearMeshes();
+    this.clearDetails();
     this.disposeTextures();
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
@@ -489,6 +534,162 @@ export class TerrainScene {
     this.topGeometry = null;
     this.wallGeometry?.dispose();
     this.wallGeometry = null;
+  }
+
+  // ——— Sharp tile overlays ———
+
+  /** Drop every sharp tile mesh and its texture (used when the land itself changes). */
+  private clearDetails(): void {
+    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
+      const list = this.detailEntries[style];
+      if (!list) continue;
+      for (const entry of list) {
+        this.modelGroup.remove(entry.group);
+        entry.mesh.geometry.dispose();
+        entry.material.dispose();
+        entry.texture.dispose();
+      }
+      delete this.detailEntries[style];
+    }
+  }
+
+  private syncDetailVisibility(): void {
+    const shown =
+      this.shownStyle === 'aerial' || this.shownStyle === 'lidar' || this.shownStyle === 'historic'
+        ? this.shownStyle
+        : null;
+    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
+      const list = this.detailEntries[style];
+      if (!list) continue;
+      const visible = style === shown;
+      for (const entry of list) entry.group.visible = visible;
+    }
+  }
+
+  /** Build the patch of land under one sharp tile from the current height grid. */
+  private updateTileGeometry(entry: DetailEntry, col: number, row: number): void {
+    const payload = this.payload;
+    if (!payload) return;
+    const { heights } = payload;
+    const n = heights.n;
+    const last = n - 1;
+    // Coarse and full grids can differ in size: take the grid span of this tile by rounding,
+    // so the patch always covers the whole tile even when the grid does not divide evenly.
+    const c0 = Math.round((col * last) / DETAIL_TILES);
+    const c1 = Math.round(((col + 1) * last) / DETAIL_TILES);
+    const r0 = Math.round((row * last) / DETAIL_TILES);
+    const r1 = Math.round(((row + 1) * last) / DETAIL_TILES);
+    const segC = c1 - c0;
+    const segR = r1 - r0;
+    const side = segC + 1;
+    const rows = segR + 1;
+    const stepWorld = WORLD / last;
+    const grid = heights.grid;
+    const minH = heights.min;
+    const hs = this.heightScale;
+    const positions = new Float32Array(side * rows * 3);
+    const normals = new Float32Array(side * rows * 3);
+    const uvs = new Float32Array(side * rows * 2);
+    for (let r = 0; r < rows; r++) {
+      const gr = r0 + r;
+      for (let c = 0; c < side; c++) {
+        const gc = c0 + c;
+        const k = gr * n + gc;
+        const p = (r * side + c) * 3;
+        positions[p] = -HALF + gc * stepWorld;
+        positions[p + 1] = (grid[k] - minH) * hs;
+        positions[p + 2] = -HALF + gr * stepWorld;
+        // Same smooth normal as the full land, so tile edges show no shading seam.
+        const gcL = Math.max(gc - 1, 0);
+        const gcR = Math.min(gc + 1, last);
+        const grU = Math.max(gr - 1, 0);
+        const grD = Math.min(gr + 1, last);
+        const dyx = ((grid[gr * n + gcR] - grid[gr * n + gcL]) * hs) / ((gcR - gcL) * stepWorld);
+        const dyz = ((grid[grD * n + gc] - grid[grU * n + gc]) * hs) / ((grD - grU) * stepWorld);
+        const inv = 1 / Math.sqrt(dyx * dyx + 1 + dyz * dyz);
+        normals[p] = -dyx * inv;
+        normals[p + 1] = inv;
+        normals[p + 2] = -dyz * inv;
+        const u = (r * side + c) * 2;
+        uvs[u] = c / segC;
+        uvs[u + 1] = 1 - r / segR;
+      }
+    }
+    const indices = new Uint32Array(segC * segR * 6);
+    let ptr = 0;
+    for (let r = 0; r < segR; r++) {
+      for (let c = 0; c < segC; c++) {
+        const a = r * side + c;
+        const b = a + 1;
+        const d = a + side;
+        const e = d + 1;
+        indices[ptr++] = a;
+        indices[ptr++] = d;
+        indices[ptr++] = b;
+        indices[ptr++] = b;
+        indices[ptr++] = d;
+        indices[ptr++] = e;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+    geo.computeBoundingSphere();
+    entry.mesh.geometry.dispose();
+    entry.mesh.geometry = geo;
+  }
+
+  /** Add sharp tiles that arrived since the last check, and show only the active surface's tiles. */
+  private syncDetail(): void {
+    const payload = this.payload;
+    if (!payload) return;
+    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
+      const detail = payload.details?.[style];
+      if (!detail) continue;
+      let list = this.detailEntries[style];
+      if (!list) {
+        list = [];
+        this.detailEntries[style] = list;
+      }
+      const has = new Set(list.map((e) => `${e.col}:${e.row}`));
+      for (const tile of detail.tiles) {
+        const key = `${tile.col}:${tile.row}`;
+        if (has.has(key)) continue;
+        has.add(key);
+        const texture = this.createTexture(tile.canvas);
+        const material =
+          style === 'lidar'
+            ? new THREE.MeshStandardMaterial({
+                map: texture,
+                roughness: 0.96,
+                metalness: 0,
+                polygonOffset: true,
+                polygonOffsetFactor: -2,
+                polygonOffsetUnits: -2,
+              })
+            : new THREE.MeshBasicMaterial({
+                map: texture,
+                toneMapped: false,
+                polygonOffset: true,
+                polygonOffsetFactor: -2,
+                polygonOffsetUnits: -2,
+              });
+        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
+        mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        const group = new THREE.Group();
+        group.visible = false;
+        group.add(mesh);
+        this.modelGroup.add(group);
+        const entry: DetailEntry = { col: tile.col, row: tile.row, group, mesh, texture, material };
+        this.updateTileGeometry(entry, tile.col, tile.row);
+        list.push(entry);
+      }
+    }
+    this.syncDetailVisibility();
+    this.dirty = true;
   }
 
   private buildTopAndWalls(): void {
@@ -609,7 +810,10 @@ export class TerrainScene {
   }
 
   private applyMaterial(): void {
-    if (!this.topMesh) return;
+    if (!this.topMesh) {
+      this.shownStyle = null;
+      return;
+    }
     const requested = this.style;
     const style: TerrainSurface = this.textures[requested]
       ? requested
@@ -619,7 +823,10 @@ export class TerrainScene {
 
     if (style === 'aerial' || style === 'historic') {
       const tex = this.textures[style];
-      if (!tex) return;
+      if (!tex) {
+        this.shownStyle = null;
+        return;
+      }
       if (this.materialAerial.map !== tex) {
         this.materialAerial.map = tex;
         this.materialAerial.needsUpdate = true;
@@ -627,13 +834,18 @@ export class TerrainScene {
       this.topMesh.material = this.materialAerial;
     } else {
       const tex = this.textures[style] ?? this.textures.heights;
-      if (!tex) return;
+      if (!tex) {
+        this.shownStyle = null;
+        return;
+      }
       if (this.materialShaded.map !== tex) {
         this.materialShaded.map = tex;
         this.materialShaded.needsUpdate = true;
       }
       this.topMesh.material = this.materialShaded;
     }
+    this.shownStyle = style;
+    this.syncDetailVisibility();
     this.dirty = true;
   }
 

@@ -443,15 +443,43 @@ export function App() {
     setStatus('loading');
     setErrorMessage(null);
 
-    loadTerrain(requestedPlace, area, effectiveRef.current, controller.signal)
+    const markReady = () => {
+      setTerrainMatchedKey(requestedKey);
+      setStatus('ready');
+      if (requestedPlace.source !== 'geolocation') {
+        lastStablePlaceRef.current = requestedPlace;
+      }
+    };
+    loadTerrain(requestedPlace, area, effectiveRef.current, controller.signal, (payload, stage) => {
+      if (seq !== requestSeq.current || controller.signal.aborted) return;
+      if (stage === 'texture') {
+        // A sharp tile was painted: upload the updated surface image.
+        setTextureRev((value) => value + 1);
+        return;
+      }
+      if (stage === 'first') {
+        // Show the quick coarse land at once; finer heights and sharp tiles follow.
+        setTerrain(payload);
+        markReady();
+        return;
+      }
+      // Finer heights arrived: rebuild the land in place without moving the camera.
+      setTerrain((prev) =>
+        prev && prev.cacheKey === payload.cacheKey && prev.heights === payload.heights && prev.textures === payload.textures
+          ? prev
+          : { ...payload, quiet: true },
+      );
+      markReady();
+    })
       .then((payload) => {
         if (seq !== requestSeq.current || controller.signal.aborted) return;
-        setTerrain(payload);
-        setTerrainMatchedKey(requestedKey);
-        setStatus('ready');
-        if (requestedPlace.source !== 'geolocation') {
-          lastStablePlaceRef.current = requestedPlace;
-        }
+        setTerrain((prev) =>
+          prev === payload ||
+          (prev && prev.cacheKey === payload.cacheKey && prev.heights === payload.heights && prev.textures === payload.textures)
+            ? prev
+            : payload,
+        );
+        markReady();
       })
       .catch((err: unknown) => {
         if (seq !== requestSeq.current || controller.signal.aborted) return;
@@ -505,7 +533,11 @@ export function App() {
       setColors(true);
       showToast(`The ${SURFACE_LABEL[effective]} is unavailable right now, so height colours are shown instead.`, 'info');
     };
-    ensureSurface(terrain, effective, controller.signal)
+    ensureSurface(terrain, effective, controller.signal, () => {
+      if (controller.signal.aborted) return;
+      setSurfaceLoading(false);
+      setTextureRev((value) => value + 1);
+    })
       .then((ok) => {
         if (controller.signal.aborted) return;
         if (ok) {
@@ -521,7 +553,9 @@ export function App() {
         fail();
       });
     return () => controller.abort();
-  }, [view3d, fresh, terrain, effective, textureRev, showToast]);
+    // textureRev is not a dependency: sharp tiles bump it while this load runs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view3d, fresh, terrain, effective, showToast]);
 
   // Clear any height reading when the view changes.
   useEffect(() => {

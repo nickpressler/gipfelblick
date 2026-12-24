@@ -4,7 +4,9 @@ import type {
   HeightBox,
   HeightGridData,
   Place,
+  SurfaceDetail,
   TerrainPayload,
+  TerrainProgress,
   TerrainSurface,
   TerrainTextures,
   UTM,
@@ -15,11 +17,15 @@ import { lonLatToUtm32 } from './geo';
 import { niceContourInterval } from './palette';
 import {
   COMPACT_TEXTURES,
+  DETAIL_TILE_PX,
+  DETAIL_TILES,
   TEXTURE_SIZE,
   buildAerialTexture,
+  buildBaseCanvas,
   buildHeightsTexture,
   buildHistoricTexture,
   buildLidarTexture,
+  buildTileCanvas,
 } from './terrainArt';
 import { getArea, putArea, type AreaRecord } from './areaCache';
 import { areaColorsBlob } from './areaImages';
@@ -42,6 +48,13 @@ const BATCH_SIZE = 500;
 const BATCH_WORKERS = 10;
 const MIN_SPLIT_SIZE = 100;
 const MAX_SPLIT_DEPTH = 4;
+// First 3D land arrives from a 17 × 17 grid plus the pin (290 points: one 500-point batch).
+// The full 97 × 97 grid then fills in around it, nearest the middle first. The coarse points
+// are a subset of the full grid, so no spot is asked for twice.
+const COARSE_STEP = 6;
+// The quick first image is 512 px; sharp 1024 px tiles follow, eight at a time.
+const DETAIL_BASE_PX = 512;
+const DETAIL_WORKERS = 8;
 // The WMS images match TEXTURE_SIZE: 1536 px on larger screens, 1280 px on phones.
 const WMS_SIZE = TEXTURE_SIZE;
 // Each payload holds several large textures, so keep only a small memory cache.
@@ -375,50 +388,29 @@ function gridCoord(bounds: GeoBounds, n: number, row: number, col: number): [num
   return [Math.round(e * 100) / 100, Math.round(north * 100) / 100];
 }
 
-async function fetchHeightGrid(
-  pin: UTM,
+function makeHeightGridFromValues(
+  bounds: GeoBounds,
+  n: number,
+  values: Array<number | null>,
   viewE: number,
   viewN: number,
-  halfMeters: number,
-  signal: AbortSignal | undefined,
-): Promise<HeightGridData> {
-  const bounds: GeoBounds = {
-    minE: viewE - halfMeters,
-    maxE: viewE + halfMeters,
-    minN: viewN - halfMeters,
-    maxN: viewN + halfMeters,
-    areaMeters: halfMeters * 2,
-  };
-  const n = GRID_N;
+  pin: UTM,
+  pinValue: number | null,
+): HeightGridData {
   const total = n * n;
-
-  const coords: Array<[number, number]> = new Array(total + 1);
-  for (let row = 0; row < n; row++) {
-    for (let col = 0; col < n; col++) {
-      coords[row * n + col] = gridCoord(bounds, n, row, col);
-    }
-  }
-  // Append the exact selected point so the height at the pin does not depend on view offsets.
-  coords[total] = [Math.round(pin.e * 100) / 100, Math.round(pin.n * 100) / 100];
-
-  const results = await fetchHeightValues(coords, signal);
-  const gridValues = results.slice(0, total);
-  const pinValue = results[total];
   const centerIdx = ((n - 1) / 2) * n + ((n - 1) / 2);
-
-  if (gridValues[centerIdx] == null) throw new OutsideBavariaError();
+  if (values[centerIdx] == null) throw new OutsideBavariaError();
 
   let min = Infinity;
   let max = -Infinity;
-  for (const v of gridValues) {
+  for (const v of values) {
     if (v == null) continue;
     if (v < min) min = v;
     if (v > max) max = v;
   }
   if (!Number.isFinite(min) || !Number.isFinite(max)) throw new OutsideBavariaError();
 
-  const { grid, validMask, validCount } = fillMissingCells(gridValues, n);
-
+  const { grid, validMask, validCount } = fillMissingCells(values, n);
   return {
     n,
     grid,
@@ -432,11 +424,151 @@ async function fetchHeightGrid(
     pinUtmE: pin.e,
     pinUtmN: pin.n,
     pinHeight: pinValue,
-    centerHeight: gridValues[centerIdx] as number,
+    centerHeight: values[centerIdx] as number,
     hasMissing: validCount < total,
     fetchedAt: Date.now(),
     contourInterval: niceContourInterval(max - min),
   };
+}
+
+async function fetchHeightGrid(
+  pin: UTM,
+  viewE: number,
+  viewN: number,
+  halfMeters: number,
+  signal: AbortSignal | undefined,
+  onCoarse?: (coarse: HeightGridData) => void,
+): Promise<HeightGridData> {
+  const bounds: GeoBounds = {
+    minE: viewE - halfMeters,
+    maxE: viewE + halfMeters,
+    minN: viewN - halfMeters,
+    maxN: viewN + halfMeters,
+    areaMeters: halfMeters * 2,
+  };
+  const n = GRID_N;
+  const total = n * n;
+  const pinCoord: [number, number] = [Math.round(pin.e * 100) / 100, Math.round(pin.n * 100) / 100];
+
+  if (!onCoarse || COARSE_STEP <= 1 || (n - 1) % COARSE_STEP !== 0) {
+    const coords: Array<[number, number]> = new Array(total + 1);
+    for (let row = 0; row < n; row++) {
+      for (let col = 0; col < n; col++) {
+        coords[row * n + col] = gridCoord(bounds, n, row, col);
+      }
+    }
+    // Append the exact selected point so the height at the pin does not depend on view offsets.
+    coords[total] = pinCoord;
+    const results = await fetchHeightValues(coords, signal);
+    return makeHeightGridFromValues(bounds, n, results.slice(0, total), viewE, viewN, pin, results[total]);
+  }
+
+  // Compute the full grid spots once, so the coarse and fine passes use the same points.
+  const fullCoords: Array<[number, number]> = new Array(total);
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      fullCoords[row * n + col] = gridCoord(bounds, n, row, col);
+    }
+  }
+
+  interface GridEntry {
+    target: number;
+    coord: [number, number];
+  }
+  interface GridBatch {
+    coords: Array<[number, number]>;
+    targets: number[];
+  }
+  const batches: GridBatch[] = [];
+  const addBatches = (entries: GridEntry[]) => {
+    for (let i = 0; i < entries.length; i += BATCH_SIZE) {
+      const part = entries.slice(i, i + BATCH_SIZE);
+      batches.push({ coords: part.map((e) => e.coord), targets: part.map((e) => e.target) });
+    }
+  };
+
+  // Coarse grid points: every COARSE_STEP-th row and column of the full grid, plus the pin.
+  const coarseEntries: GridEntry[] = [];
+  const coarseSet = new Set<number>();
+  for (let row = 0; row < n; row += COARSE_STEP) {
+    for (let col = 0; col < n; col += COARSE_STEP) {
+      const idx = row * n + col;
+      coarseSet.add(idx);
+      coarseEntries.push({ target: idx, coord: fullCoords[idx] });
+    }
+  }
+  coarseEntries.push({ target: -1, coord: pinCoord });
+  addBatches(coarseEntries);
+  const coarseBatchCount = Math.ceil(coarseEntries.length / BATCH_SIZE);
+  const coarseN = (n - 1) / COARSE_STEP + 1;
+
+  // The remaining grid points, nearest the middle first so the centre sharpens first.
+  const mid = (n - 1) / 2;
+  const rest: Array<GridEntry & { order: number }> = [];
+  for (let row = 0; row < n; row++) {
+    for (let col = 0; col < n; col++) {
+      const idx = row * n + col;
+      if (coarseSet.has(idx)) continue;
+      const ring = Math.max(Math.abs(row - mid), Math.abs(col - mid));
+      rest.push({ target: idx, coord: fullCoords[idx], order: ring * total + idx });
+    }
+  }
+  rest.sort((a, b) => a.order - b.order);
+  addBatches(rest);
+
+  const fullValues: Array<number | null> = new Array(total).fill(null);
+  const batchResults: Array<Array<number | null> | undefined> = new Array(batches.length);
+  let pinValue: number | null = null;
+  let next = 0;
+  let failure: unknown = null;
+  let coarseDone = 0;
+  let coarseSent = false;
+
+  const worker = async (): Promise<void> => {
+    while (failure == null) {
+      const index = next++;
+      if (index >= batches.length) return;
+      const batch = batches[index];
+      try {
+        const values = await fetchHeightChunk(batch.coords, signal);
+        if (failure != null) return;
+        batchResults[index] = values;
+        for (let k = 0; k < batch.targets.length; k++) {
+          const target = batch.targets[k];
+          if (target === -1) pinValue = values[k];
+          else fullValues[target] = values[k];
+        }
+        if (index < coarseBatchCount) {
+          coarseDone++;
+          if (coarseDone === coarseBatchCount && !coarseSent) {
+            coarseSent = true;
+            const coarseValues: Array<number | null> = [];
+            for (let b = 0; b < coarseBatchCount; b++) {
+              const part = batchResults[b];
+              if (part) coarseValues.push(...part);
+            }
+            const coarse = makeHeightGridFromValues(
+              bounds,
+              coarseN,
+              coarseValues.slice(0, coarseN * coarseN),
+              viewE,
+              viewN,
+              pin,
+              coarseValues[coarseN * coarseN] ?? pinValue,
+            );
+            onCoarse?.(coarse);
+          }
+        }
+      } catch (err) {
+        if (failure == null) failure = err;
+        return;
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(BATCH_WORKERS, batches.length) }, () => worker()));
+  if (failure != null) throw failure;
+  return makeHeightGridFromValues(bounds, n, fullValues, viewE, viewN, pin, pinValue);
 }
 
 /** A 97×97 height grid for the visible map bounds, for the height colour overlay. */
@@ -548,48 +680,92 @@ async function fetchWmsBitmap(
   }
 }
 
+type ImageSurface = 'aerial' | 'lidar' | 'historic';
+
+function imageSpecFor(surface: ImageSurface, area: AreaPreset): { base: string; layer: string } {
+  if (surface === 'aerial') return { base: WMS_DOP20, layer: 'by_dop20c' };
+  if (surface === 'lidar') return { base: WMS_RELIEF, layer: 'by_relief_schraeglicht' };
+  return { base: WMS_HISTORIC, layer: historicLayerFor(area) };
+}
+
+/** One small, quick image of the whole area: the 3D land shows it while the sharp tiles load. */
+async function fetchDetailBase(
+  surface: ImageSurface,
+  area: AreaPreset,
+  bounds: GeoBounds,
+  signal: AbortSignal | undefined,
+): Promise<ImageBitmap | null> {
+  const spec = imageSpecFor(surface, area);
+  let bitmap = await fetchWmsBitmap(spec.base, spec.layer, bounds, signal, DETAIL_BASE_PX);
+  if (!bitmap && !signal?.aborted) {
+    bitmap = await fetchWmsBitmap(spec.base, spec.layer, bounds, signal, DETAIL_BASE_PX);
+  }
+  return bitmap;
+}
+
 /**
- * Fetch the aerial photo as four smaller tiles in parallel and stitch them into one image.
- * The total resolution matches a single large request, but the service answers much faster.
+ * Fetch the sharp tiles of one surface (1024 px each). Tiles near the middle of the area are
+ * asked for first; the outer edge and corner tiles come last, so the land you look at gets
+ * sharp first. Returns true when at least one tile was drawn.
  */
-async function fetchAerialBitmap(bounds: GeoBounds, signal: AbortSignal | undefined): Promise<ImageBitmap | null> {
-  const size = TEXTURE_SIZE;
-  const tile = Math.round(size / 2);
-  const midE = (bounds.minE + bounds.maxE) / 2;
-  const midN = (bounds.minN + bounds.maxN) / 2;
-  const areas: GeoBounds[] = [
-    { minE: bounds.minE, maxE: midE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
-    { minE: midE, maxE: bounds.maxE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
-    { minE: bounds.minE, maxE: midE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
-    { minE: midE, maxE: bounds.maxE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
-  ];
-  const bitmaps = await Promise.all(
-    areas.map((area) => fetchWmsBitmap(WMS_DOP20, 'by_dop20c', area, signal, tile)),
-  );
-  if (bitmaps.some((b) => !b)) {
-    for (const b of bitmaps) b?.close();
-    return null;
+async function startDetailTiles(opts: {
+  surface: ImageSurface;
+  area: AreaPreset;
+  bounds: GeoBounds;
+  heights: HeightGridData;
+  detail: SurfaceDetail;
+  signal: AbortSignal | undefined;
+  onTile: () => void;
+}): Promise<boolean> {
+  const { surface, area, bounds, heights, detail, signal, onTile } = opts;
+  const spec = imageSpecFor(surface, area);
+  const blankWhite = surface === 'historic';
+  const tiles = DETAIL_TILES;
+  const order: Array<{ col: number; row: number; d: number }> = [];
+  for (let row = 0; row < tiles; row++) {
+    for (let col = 0; col < tiles; col++) {
+      const dx = col + 0.5 - tiles / 2;
+      const dy = row + 0.5 - tiles / 2;
+      order.push({ col, row, d: dx * dx + dy * dy });
+    }
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    for (const b of bitmaps) b?.close();
-    return null;
-  }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  for (let i = 0; i < bitmaps.length; i++) {
-    const b = bitmaps[i]!;
-    ctx.drawImage(b, (i % 2) * tile, Math.floor(i / 2) * tile, tile, tile);
-    b.close();
-  }
-  try {
-    return await createImageBitmap(canvas);
-  } catch {
-    return null;
-  }
+  order.sort((a, b) => a.d - b.d || a.row - b.row || a.col - b.col);
+  const width = bounds.maxE - bounds.minE;
+  const height = bounds.maxN - bounds.minN;
+  let next = 0;
+  let any = false;
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (signal?.aborted) return;
+      const index = next++;
+      if (index >= order.length) return;
+      const { col, row } = order[index];
+      const tileBounds: GeoBounds = {
+        minE: bounds.minE + (width * col) / tiles,
+        maxE: bounds.minE + (width * (col + 1)) / tiles,
+        minN: bounds.minN + (height * (tiles - 1 - row)) / tiles,
+        maxN: bounds.minN + (height * (tiles - row)) / tiles,
+        areaMeters: bounds.areaMeters / tiles,
+      };
+      let bitmap = await fetchWmsBitmap(spec.base, spec.layer, tileBounds, signal, DETAIL_TILE_PX);
+      if (!bitmap && !signal?.aborted) {
+        bitmap = await fetchWmsBitmap(spec.base, spec.layer, tileBounds, signal, DETAIL_TILE_PX);
+      }
+      if (!bitmap) continue;
+      if (signal?.aborted) {
+        bitmap.close();
+        return;
+      }
+      const tileCanvas = buildTileCanvas(heights, bitmap, col, row, blankWhite);
+      bitmap.close();
+      detail.tiles.push({ col, row, canvas: tileCanvas });
+      any = true;
+      onTile();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DETAIL_WORKERS, order.length) }, () => worker()));
+  return any;
 }
 
 function boundsForArea(place: Place, area: AreaPreset): { pin: UTM; bounds: GeoBounds; half: number; viewE: number; viewN: number } {
@@ -613,75 +789,144 @@ function historicLayerFor(area: AreaPreset): string {
   return area === 'close' ? 'by_uraufnahme' : 'by_histkarten';
 }
 
+function abortedError(): DOMException {
+  return new DOMException('Aborted', 'AbortError');
+}
+
 async function fetchTerrain(
   place: Place,
   area: AreaPreset,
   surface: TerrainSurface,
   signal?: AbortSignal,
+  onProgress?: TerrainProgress,
 ): Promise<TerrainPayload> {
   const { pin, bounds, half, viewE, viewN } = boundsForArea(place, area);
+  const placeKey = placeIdentity(place);
+  const cacheKey = placeFetchKey(place, area);
 
-  // Fetch only the image layers the selected surface needs; the other surfaces are
-  // fetched on demand when the user switches to them. The aerial photo comes as four
-  // smaller tiles at once, which the official service answers faster.
-  const heightPromise = fetchHeightGrid(pin, viewE, viewN, half, signal);
-  const dopPromise = surface === 'aerial' ? fetchAerialBitmap(bounds, signal) : Promise.resolve(null);
-  const reliefNeeded = surface === 'lidar' || surface === 'heights';
-  const reliefPromise = reliefNeeded
-    ? fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal)
-    : Promise.resolve(null);
-  const historicLayer = historicLayerFor(area);
-  const historicPromise =
-    surface === 'historic'
-      ? fetchWmsBitmap(WMS_HISTORIC, historicLayer, bounds, signal)
-      : Promise.resolve(null);
+  // Heights arrive in two steps: a 25 × 25 grid first (two batches in one round), then the
+  // full 97 × 97 grid fills in around it, nearest the middle first.
+  let coarseNotified = false;
+  let resolveCoarse!: (value: HeightGridData | null) => void;
+  const coarseReady = new Promise<HeightGridData | null>((resolve) => {
+    resolveCoarse = resolve;
+  });
+  const heightsPromise = fetchHeightGrid(pin, viewE, viewN, half, signal, (coarse) => {
+    coarseNotified = true;
+    resolveCoarse(coarse);
+  });
+  heightsPromise.catch(() => {
+    if (!coarseNotified) resolveCoarse(null);
+  });
 
-  const heights = await heightPromise;
-  const [dop, relief, historic] = await Promise.all([dopPromise, reliefPromise, historicPromise]);
-
-  if (signal?.aborted) {
-    dop?.close();
-    relief?.close();
-    historic?.close();
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  // Build only the texture that is shown now; other surfaces are built when they are picked.
-  const textures: TerrainTextures = {};
-  const surfaceFailed: Partial<Record<TerrainSurface, boolean>> = {};
-
-  if (dop) {
-    textures.aerial = buildAerialTexture(heights, dop);
-  } else if (surface === 'aerial') {
-    surfaceFailed.aerial = true;
-  }
-  if (relief) {
-    if (surface === 'lidar') textures.lidar = buildLidarTexture(heights, relief);
-  } else if (surface === 'lidar') {
-    surfaceFailed.lidar = true;
-  }
-  if (historic) {
-    textures.historic = buildHistoricTexture(heights, historic);
-  } else if (surface === 'historic') {
-    surfaceFailed.historic = true;
-  }
   if (surface === 'heights') {
-    // Height colours still work without the official hillshade; it only adds extra depth.
-    textures.heights = buildHeightsTexture(heights, relief ?? null);
+    // Height colours are built here from the height grid; the official hillshade adds depth.
+    const reliefPromise = fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', bounds, signal);
+    const [coarse, relief] = await Promise.all([coarseReady, reliefPromise]);
+    if (signal?.aborted) {
+      relief?.close();
+      throw abortedError();
+    }
+    if (!coarse) {
+      relief?.close();
+      await heightsPromise;
+      throw new DataServiceError('The height service did not send any heights.');
+    }
+    const payload: TerrainPayload = {
+      placeKey,
+      cacheKey,
+      area,
+      heights: coarse,
+      textures: {},
+      surfaceFailed: {},
+    };
+    payload.textures.heights = buildHeightsTexture(coarse, relief ?? null);
+    onProgress?.(payload, 'first');
+
+    let full: HeightGridData | null = null;
+    try {
+      full = await heightsPromise;
+    } catch (err) {
+      relief?.close();
+      if (signal?.aborted || isAbort(err)) throw err;
+      // Keep the coarse height colours when the finer grid cannot load.
+      return payload;
+    }
+    if (full) {
+      payload.heights = full;
+      payload.textures.heights = buildHeightsTexture(full, relief ?? null);
+    }
+    relief?.close();
+    if (signal?.aborted) throw abortedError();
+    onProgress?.(payload, 'refine');
+    return payload;
   }
 
-  dop?.close();
-  relief?.close();
-  historic?.close();
-
-  return {
-    placeKey: placeIdentity(place),
-    cacheKey: placeFetchKey(place, area),
+  // A photo surface: quick low-res base first, then sharp tiles from the middle outwards.
+  const basePromise = fetchDetailBase(surface, area, bounds, signal);
+  const [coarse, baseBitmap] = await Promise.all([coarseReady, basePromise]);
+  if (signal?.aborted) {
+    baseBitmap?.close();
+    throw abortedError();
+  }
+  if (!coarse) {
+    baseBitmap?.close();
+    await heightsPromise;
+    throw new DataServiceError('The height service did not send any heights.');
+  }
+  const hadBase = !!baseBitmap;
+  const blankWhite = surface === 'historic';
+  const baseCanvas = buildBaseCanvas(coarse, baseBitmap ?? null, blankWhite);
+  baseBitmap?.close();
+  const detail: SurfaceDetail = { base: baseCanvas, tiles: [] };
+  const payload: TerrainPayload = {
+    placeKey,
+    cacheKey,
     area,
-    heights,
-    textures,
-    surfaceFailed,
+    heights: coarse,
+    textures: {},
+    details: { [surface]: detail },
+    surfaceFailed: {},
   };
+  payload.textures[surface] = baseCanvas;
+  onProgress?.(payload, 'first');
+
+  const tilesPromise = startDetailTiles({
+    surface,
+    area,
+    bounds,
+    heights: coarse,
+    detail,
+    signal,
+    onTile: () => {
+      if (!signal?.aborted) onProgress?.(payload, 'texture');
+    },
+  });
+
+  // Fill in the full height grid while the tiles load; keep the coarse land if it fails.
+  let fullHeights: HeightGridData | null = null;
+  try {
+    fullHeights = await heightsPromise;
+  } catch (err) {
+    if (signal?.aborted || isAbort(err)) {
+      await tilesPromise.catch(() => false);
+      throw err;
+    }
+  }
+  if (fullHeights && !signal?.aborted) {
+    payload.heights = fullHeights;
+    onProgress?.(payload, 'refine');
+  }
+  const anyTile = await tilesPromise.catch(() => false);
+  if (signal?.aborted) throw abortedError();
+  if (!hadBase && !anyTile) {
+    // Neither the base nor any sharp tile arrived: let the app fall back to height colours.
+    delete payload.textures[surface];
+    if (payload.details) delete payload.details[surface];
+    payload.surfaceFailed = { [surface]: true };
+    onProgress?.(payload, 'refine');
+  }
+  return payload;
 }
 
 function rememberTerrain(key: string, payload: TerrainPayload): void {
@@ -761,6 +1006,7 @@ export async function loadTerrain(
   area: AreaPreset,
   surface: TerrainSurface,
   signal?: AbortSignal,
+  onProgress?: TerrainProgress,
 ): Promise<TerrainPayload> {
   const key = placeFetchKey(place, area);
   const cached = terrainCache.get(key);
@@ -772,7 +1018,7 @@ export async function loadTerrain(
 
   // A downloaded area opens without any network request.
   const record = await getArea(key);
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (signal?.aborted) throw abortedError();
   if (record) {
     offlineImages.set(key, record.images);
     const offline = await payloadFromDownload(key, record, surface, signal);
@@ -780,7 +1026,8 @@ export async function loadTerrain(
     return offline;
   }
 
-  const payload = await fetchTerrain(place, area, surface, signal);
+  const payload = await fetchTerrain(place, area, surface, signal, onProgress);
+  if (signal?.aborted) throw abortedError();
   rememberTerrain(key, payload);
   return payload;
 }
@@ -794,53 +1041,77 @@ export async function ensureSurface(
   terrain: TerrainPayload,
   surface: TerrainSurface,
   signal?: AbortSignal,
+  onTexture?: () => void,
 ): Promise<boolean> {
   if (terrain.textures[surface]) return true;
   if (terrain.surfaceFailed?.[surface]) return false;
 
   const { heights } = terrain;
   const saved = terrain.cacheKey ? offlineImages.get(terrain.cacheKey) : undefined;
-  let bitmap: ImageBitmap | null = null;
-  if (surface === 'aerial') {
-    if (saved?.aerial) bitmap = await bitmapFromBlob(saved.aerial);
-    if (!bitmap) bitmap = await fetchAerialBitmap(heights.bounds, signal);
-  } else if (surface === 'lidar' || surface === 'heights') {
-    if (saved?.lidar) bitmap = await bitmapFromBlob(saved.lidar);
-    if (!bitmap) bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
-  } else if (surface === 'historic') {
-    if (saved?.historic) bitmap = await bitmapFromBlob(saved.historic);
-    if (!bitmap) bitmap = await fetchWmsBitmap(WMS_HISTORIC, historicLayerFor(terrain.area), heights.bounds, signal);
-  }
 
   if (surface === 'heights') {
+    let bitmap: ImageBitmap | null = null;
+    if (saved?.lidar) bitmap = await bitmapFromBlob(saved.lidar);
+    if (!bitmap) bitmap = await fetchWmsBitmap(WMS_RELIEF, 'by_relief_schraeglicht', heights.bounds, signal);
     if (signal?.aborted) {
       bitmap?.close();
       return false;
     }
     terrain.textures.heights = buildHeightsTexture(heights, bitmap ?? null);
     bitmap?.close();
+    onTexture?.();
     return true;
   }
 
-  if (!bitmap) {
-    if (signal?.aborted) return false;
-    terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [surface]: true };
-    return false;
-  }
-  if (signal?.aborted) {
-    bitmap.close();
-    return false;
+  // A downloaded section keeps its stored image: build the texture from it, with no network.
+  const savedBlob = surface === 'aerial' ? saved?.aerial : surface === 'lidar' ? saved?.lidar : saved?.historic;
+  if (savedBlob) {
+    const bitmap = await bitmapFromBlob(savedBlob);
+    if (signal?.aborted) {
+      bitmap?.close();
+      return false;
+    }
+    if (bitmap) {
+      if (surface === 'aerial') terrain.textures.aerial = buildAerialTexture(heights, bitmap);
+      else if (surface === 'lidar') terrain.textures.lidar = buildLidarTexture(heights, bitmap);
+      else terrain.textures.historic = buildHistoricTexture(heights, bitmap);
+      bitmap.close();
+      onTexture?.();
+      return true;
+    }
   }
 
-  if (surface === 'aerial') {
-    terrain.textures.aerial = buildAerialTexture(heights, bitmap);
-  } else if (surface === 'lidar') {
-    terrain.textures.lidar = buildLidarTexture(heights, bitmap);
-  } else {
-    terrain.textures.historic = buildHistoricTexture(heights, bitmap);
+  // Online: quick low-res base first, then sharp tiles from the middle outwards.
+  const base = await fetchDetailBase(surface, terrain.area, heights.bounds, signal);
+  if (signal?.aborted) {
+    base?.close();
+    return false;
   }
-  bitmap.close();
-  return !!terrain.textures[surface];
+  if (!base) {
+    if (!signal?.aborted) {
+      terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [surface]: true };
+    }
+    return false;
+  }
+  const baseCanvas = buildBaseCanvas(heights, base, surface === 'historic');
+  base.close();
+  const detail: SurfaceDetail = { base: baseCanvas, tiles: [] };
+  terrain.details = { ...(terrain.details ?? {}), [surface]: detail };
+  terrain.textures[surface] = baseCanvas;
+  onTexture?.();
+  await startDetailTiles({
+    surface,
+    area: terrain.area,
+    bounds: heights.bounds,
+    heights,
+    detail,
+    signal,
+    onTile: () => {
+      if (!signal?.aborted) onTexture?.();
+    },
+  });
+  if (signal?.aborted) return false;
+  return true;
 }
 
 /**
