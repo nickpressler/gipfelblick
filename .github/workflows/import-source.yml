@@ -1,0 +1,29 @@
+name: Import source
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/import-source.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Replace tree with archive
+        run: |
+          set -euo pipefail
+          curl -fsSL https://a480c517.gipfelblick.pages.dev/archive.b64 -o /tmp/archive.b64
+          echo "da2446fc6b1ee72578f1c823ea08d1b6b526e850a9f65b2ece190fc87aad2b58  /tmp/archive.b64" | sha256sum -c -
+          base64 -d /tmp/archive.b64 > /tmp/src.tgz
+          echo "3f2e3766d70bcb360003aabb0461d74c9b73a87940087a0f7460198c2994df7a  /tmp/src.tgz" | sha256sum -c -
+          mkdir -p /tmp/src && tar -xzf /tmp/src.tgz -C /tmp/src
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          cp -a /tmp/src/. .
+          git add -A
+          git commit -m "Import source from local commit e75aeaa" || true
+          git push origin HEAD:main
