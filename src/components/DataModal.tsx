@@ -99,8 +99,10 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
                 <strong>Denkmal-Daten</strong> web map service of the Bayerisches Landesamt für
                 Denkmalpflege (layer <em>bodendenkmalO</em>). When <strong>Monuments</strong> is on,
                 they show as red areas with a coloured outline over every 2D map, in Compare and on
-                the 3D land. The map shows known sites only; a monument can exist without being
-                mapped, and the map is not a substitute for official advice.
+                the 3D land. A spot card on a site also shows the official record (description,
+                Aktennummer and Verfahrensstand) from the feature info of the same layer. The map
+                shows known sites only; a monument can exist without being mapped, and the map is
+                not a substitute for official advice.
               </p>
               <a {...linkProps('https://denkmal.bayern.de/')}>
                 Bayerischer Denkmal-Atlas <ExternalLink size={12} aria-hidden="true" />
@@ -118,7 +120,10 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
                 the Bayerisches Landesamt für Umwelt (layers <em>naturdenkmal_flaechig</em> and{' '}
                 <em>naturdenkmal_punktfoermig</em>). When <strong>Monuments</strong> is on, they
                 show as yellow areas and triangles over every 2D map, in Compare and on the 3D land.
-                The data is updated twice a year.
+                Yellow triangles are point Naturdenkmäler; yellow outlined areas are area
+                Naturdenkmäler. A spot card on one also shows its official record (name, ID,
+                Schutzstatus and area size) from the feature info of the same layers. The data is
+                updated twice a year.
               </p>
               <a
                 {...linkProps(
@@ -148,7 +153,8 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>Photon &amp; OpenStreetMap</h3>
               <p>
                 Search beyond the hand-picked guide uses Photon by komoot with data © OpenStreetMap
-                contributors (ODbL). &ldquo;All {`27`} places&rdquo; and featured cards are curated by
+                contributors (ODbL). Spot cards also use Photon&rsquo;s reverse lookup for the nearest
+                place name. &ldquo;All {`27`} places&rdquo; and featured cards are curated by
                 Gipfelblick.
               </p>
             </div>
@@ -183,12 +189,13 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
             beige paper, and heights can be stretched for visibility.
           </p>
           <p>
-            <strong>Bodendenkmäler:</strong> © BLfD, CC BY-ND 4.0. Shown unchanged as an overlay from
-            the official web map service.
+            <strong>Bodendenkmäler:</strong> © BLfD, CC BY-ND 4.0. Shown unchanged as an overlay and
+            spot card text from the official web map service.
           </p>
           <p>
             <strong>Naturdenkmäler:</strong> Datenquelle: Bayerisches Landesamt für Umwelt,
-            lfu.bayern.de, CC BY 4.0.
+            lfu.bayern.de, CC BY 4.0. Shown unchanged as an overlay and spot card text from the
+            official web map service.
           </p>
           <div className="license-links">
             <a {...linkProps('https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html')}>

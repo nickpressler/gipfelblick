@@ -3,6 +3,7 @@ import type {
   GeoBounds,
   HeightBox,
   HeightGridData,
+  MonumentInfo,
   Place,
   SurfaceDetail,
   TerrainPayload,
@@ -83,6 +84,8 @@ const terrainCache = new Map<string, TerrainPayload>();
 const monumentOverlayCache = new Map<string, HTMLCanvasElement>();
 const MAX_MONUMENT_OVERLAYS = 3;
 const pointHeightCache = new Map<string, number | null>();
+const monumentInfoCache = new Map<string, { features: MonumentInfo[]; ok: boolean }>();
+const MAX_MONUMENT_INFO_CACHE = 60;
 // Images of downloaded areas, kept in memory so switching surfaces needs no network.
 const offlineImages = new Map<string, AreaRecord['images']>();
 // After the first batch tells us there is no working same-origin helper, do not ask again.
@@ -1260,6 +1263,208 @@ export async function fetchPointHeight(lat: number, lon: number, signal?: AbortS
     pointHeightCache.delete(first);
   }
   return value;
+}
+
+const WEB_MERCATOR_WORLD = 40075016.68557849;
+const MONUMENT_QUERY_PX = 512;
+
+/** Read the official Bodendenkmal feature info (GML) around a map point. */
+async function fetchBodenInfoAt(
+  lat: number,
+  lon: number,
+  zoom: number,
+  signal: AbortSignal | undefined,
+): Promise<MonumentInfo[] | null> {
+  // The BLfD service answers GetFeatureInfo only in WGS84 (EPSG:3857 comes back empty).
+  // WMS 1.3.0 uses latitude, longitude order for EPSG:4326.
+  const groundHalf =
+    (WEB_MERCATOR_WORLD / (MONUMENT_QUERY_PX * Math.pow(2, zoom))) *
+    (MONUMENT_QUERY_PX / 2) *
+    Math.cos((lat * Math.PI) / 180);
+  const dLat = groundHalf / 111320;
+  const dLon = groundHalf / (111320 * Math.cos((lat * Math.PI) / 180));
+  const params = new URLSearchParams({
+    SERVICE: 'WMS',
+    VERSION: '1.3.0',
+    REQUEST: 'GetFeatureInfo',
+    LAYERS: LAYER_BODENDENKMAL,
+    QUERY_LAYERS: LAYER_BODENDENKMAL,
+    STYLES: '',
+    CRS: 'EPSG:4326',
+    BBOX: `${(lat - dLat).toFixed(6)},${(lon - dLon).toFixed(6)},${(lat + dLat).toFixed(6)},${(lon + dLon).toFixed(6)}`,
+    WIDTH: String(MONUMENT_QUERY_PX),
+    HEIGHT: String(MONUMENT_QUERY_PX),
+    I: String(MONUMENT_QUERY_PX / 2),
+    J: String(MONUMENT_QUERY_PX / 2),
+    FEATURE_COUNT: '5',
+    INFO_FORMAT: 'application/vnd.ogc.gml',
+  });
+  try {
+    const res = await requestWithTimeout(
+      `${WMS_BODENDENKMAL}?${params.toString()}`,
+      { headers: { Accept: 'application/vnd.ogc.gml, application/xml, text/xml, */*' } },
+      signal,
+      15000,
+    );
+    if (!res.ok) return null;
+    const text = await res.text();
+    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length > 0) return null;
+    const features = Array.from(doc.getElementsByTagName('*')).filter((el) => /_feature$/i.test(el.tagName));
+    const seen = new Set<string>();
+    const list: MonumentInfo[] = [];
+    for (const node of features) {
+      const field = (tag: string): string | null => {
+        const child = Array.from(node.children).find((el) => el.tagName.toLowerCase() === tag.toLowerCase());
+        const value = child?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+        return value || null;
+      };
+      const id = field('aktennummer');
+      const description = field('beschreibung');
+      const status = field('verfahrensstand');
+      if (!id && !description) continue;
+      const dedupe = id ?? description ?? '';
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      list.push({
+        kind: 'bodendenkmal',
+        id,
+        name: null,
+        description,
+        status,
+        areaHa: null,
+        shape: null,
+      });
+      if (list.length >= 5) break;
+    }
+    return list;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  }
+}
+
+/** Read the official Naturdenkmal feature info (GeoJSON) around a map point. */
+async function fetchNaturInfoAt(
+  lat: number,
+  lon: number,
+  zoom: number,
+  signal: AbortSignal | undefined,
+): Promise<MonumentInfo[] | null> {
+  // The LfU service hits only in its native UTM 32N grid (EPSG:25832), and its point
+  // symbols need a hit a few image pixels wide. Ask with one zoom step less so the hit
+  // area matches the triangle you click on the map.
+  const utm = lonLatToUtm32(lon, lat);
+  const queryZoomNatur = Math.max(8.5, zoom - 1);
+  const half =
+    (WEB_MERCATOR_WORLD / (MONUMENT_QUERY_PX * Math.pow(2, queryZoomNatur))) *
+    (MONUMENT_QUERY_PX / 2) *
+    Math.cos((lat * Math.PI) / 180);
+  const params = new URLSearchParams({
+    SERVICE: 'WMS',
+    VERSION: '1.3.0',
+    REQUEST: 'GetFeatureInfo',
+    LAYERS: LAYERS_NATURDENKMAL,
+    QUERY_LAYERS: LAYERS_NATURDENKMAL,
+    STYLES: '',
+    CRS: 'EPSG:25832',
+    BBOX: `${(utm.e - half).toFixed(2)},${(utm.n - half).toFixed(2)},${(utm.e + half).toFixed(2)},${(utm.n + half).toFixed(2)}`,
+    WIDTH: String(MONUMENT_QUERY_PX),
+    HEIGHT: String(MONUMENT_QUERY_PX),
+    I: String(MONUMENT_QUERY_PX / 2),
+    J: String(MONUMENT_QUERY_PX / 2),
+    FEATURE_COUNT: '8',
+    INFO_FORMAT: 'application/geo+json',
+  });
+  try {
+    const res = await requestWithTimeout(
+      `${WMS_NATURDENKMAL}?${params.toString()}`,
+      { headers: { Accept: 'application/geo+json, application/json, */*' } },
+      signal,
+      15000,
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      features?: Array<{ layerName?: string; properties?: Record<string, unknown> }>;
+    };
+    if (!Array.isArray(data.features)) return null;
+    // Point monuments are more specific than an area that may contain them.
+    const sorted = [...data.features].sort((a, b) => {
+      const ap = String(a.layerName ?? '').includes('punkt') ? 0 : 1;
+      const bp = String(b.layerName ?? '').includes('punkt') ? 0 : 1;
+      return ap - bp;
+    });
+    const seen = new Set<string>();
+    const list: MonumentInfo[] = [];
+    for (const feature of sorted) {
+      const props = feature.properties ?? {};
+      const field = (key: string): string | null => {
+        const value = props[key];
+        if (value == null) return null;
+        const text = String(value).replace(/\s+/g, ' ').trim();
+        return text || null;
+      };
+      const id = field('ID');
+      const name = field('Name');
+      if (!id && !name) continue;
+      const areaKey = Object.keys(props).find((key) => /fl(ä|ae)che/i.test(key) && /ha/i.test(key));
+      const areaHa = field('Fläche [ha]') ?? (areaKey ? field(areaKey) : null);
+      const shape = field('Shape');
+      const dedupe = `${id ?? ''}|${shape ?? feature.layerName ?? ''}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      list.push({
+        kind: 'naturdenkmal',
+        id,
+        name,
+        description: null,
+        status: field('Schutzstatus'),
+        areaHa,
+        shape,
+      });
+      if (list.length >= 8) break;
+    }
+    return list;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  }
+}
+
+/**
+ * Official site data at one spot, asked from the same WMS layers that draw the Monuments
+ * overlay. `ok` is false only when both official services failed.
+ */
+export async function fetchMonumentInfoAt(
+  lat: number,
+  lon: number,
+  zoom: number,
+  signal?: AbortSignal,
+): Promise<{ features: MonumentInfo[]; ok: boolean }> {
+  const queryZoom = Math.round(Math.min(17, Math.max(10, zoom)) * 2) / 2;
+  const key = `${lat.toFixed(5)},${lon.toFixed(5)},${queryZoom}`;
+  const cached = monumentInfoCache.get(key);
+  if (cached) return cached;
+  const [boden, natur] = await Promise.allSettled([
+    fetchBodenInfoAt(lat, lon, queryZoom, signal),
+    fetchNaturInfoAt(lat, lon, queryZoom, signal),
+  ]);
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const bodenList = boden.status === 'fulfilled' ? boden.value : null;
+  const naturList = natur.status === 'fulfilled' ? natur.value : null;
+  const result = {
+    features: [...(bodenList ?? []), ...(naturList ?? [])],
+    ok: bodenList !== null || naturList !== null,
+  };
+  if (result.ok) {
+    monumentInfoCache.set(key, result);
+    while (monumentInfoCache.size > MAX_MONUMENT_INFO_CACHE) {
+      const first = monumentInfoCache.keys().next().value as string | undefined;
+      if (first === undefined) break;
+      monumentInfoCache.delete(first);
+    }
+  }
+  return result;
 }
 
 /** Exposed for a precise "does Bavaria cover this spot?" check when needed. */

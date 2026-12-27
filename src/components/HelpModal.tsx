@@ -18,7 +18,9 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           photos, LiDAR relief and old survey maps lie on top of the same ground, and the height
           colours can be switched on or off over any of them on the map, or on the 3D land.{' '}
           <strong>Monuments</strong> adds official Bodendenkmäler and Naturdenkmäler over every
-          map. There is one mode: every tool is always there.
+          map. A <strong>Target</strong> button puts a crosshair in the middle of the view and shows
+          that spot&rsquo;s data while you move the map or the 3D land. There is one mode: every
+          tool is always there.
         </p>
 
         <ol className="help-steps">
@@ -28,10 +30,11 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <h3>Pick a place</h3>
               <p>
                 Search for a town, mountain or lake, tap a suggestion, click a city or summit
-                marker, or click anywhere on the map. Use the <strong>+</strong> and{' '}
-                <strong>−</strong> buttons or your mouse wheel to zoom right in, and drag to move
-                across the whole state. &ldquo;Near me&rdquo; asks your device for its location once
-                and does not save it.
+                marker, or use <strong>Pick on map</strong> in the sidebar to set the main pin.
+                Clicking the map itself drops a temporary pin instead (see step 3). Use the{' '}
+                <strong>+</strong> and <strong>−</strong> buttons or your mouse wheel to zoom right
+                in, and drag to move across the whole state. &ldquo;Near me&rdquo; asks your device
+                for its location once and does not save it.
               </p>
             </div>
           </li>
@@ -47,7 +50,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 colour scale and contour lines; they are off while you compare.{' '}
                 <strong>Monuments</strong> shows known archaeological sites (Bodendenkmäler) and
                 protected natural monuments (Naturdenkmäler) over any map type, in Compare and on
-                the 3D land.
+                the 3D land. Press <strong>Target</strong> to put a crosshair in the middle of the
+                map or the 3D land and read that spot without clicking it.
               </p>
             </div>
           </li>
@@ -56,14 +60,20 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <div>
               <h3>Read heights and go 3D</h3>
               <p>
-                Click or tap the map to drop the pin and read that spot&rsquo;s official height. Press{' '}
-                <strong>3D</strong> to lift the land around the middle of the 2D map. In 3D, click
-                or tap the ground to read its height. Hold the ground to move the point you spin
-                around and to load the land around that spot. Drag to spin, scroll or pinch to zoom
-                right in close, and double-click or double-tap a spot to zoom to it. Zooming never
-                moves the land. Press <strong>Map</strong> to go back. Use <strong>Measure</strong>{' '}
-                on the map to click a spot, a line or a shape and read its height, distance, climb,
-                height profile or area.
+                Click or tap the map to drop a temporary pin. A card opens with that spot&rsquo;s
+                official height, coordinates, nearest place and, with <strong>Monuments</strong>{' '}
+                on, the official Boden- or Naturdenkmal record. The main pin stays where it was.
+                Press <strong>Make this the place</strong> in the card to move the main pin there,
+                or close the card to clear the temporary pin. Press <strong>3D</strong> to lift the
+                land around the middle of the 2D map. In 3D, click or tap the ground to open the
+                same spot card. Hold the ground to move the point you spin around and to load the
+                land around that spot. Drag to spin, scroll or pinch to zoom right in close, and
+                double-click or double-tap a spot to zoom to it. Zooming never moves the land.
+                Press <strong>Map</strong> to go back. With <strong>Target</strong> on, the card sits
+                under the crosshair and follows the middle of the map or the 3D land; in 3D it stops
+                the automatic spin so the spot stays still. Use <strong>Measure</strong> on the map
+                to click a spot, a line or a shape and read its height, distance, climb, height
+                profile or area.
               </p>
             </div>
           </li>
@@ -158,7 +168,10 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               height. In 3D, turn the colours off to pick another surface, because the colours cover
               the land there. <strong>Monuments</strong> adds two official layers: red areas for
               known Bodendenkmäler (archaeological sites) and yellow marks for Naturdenkmäler
-              (natural monuments such as old trees, rocks and springs).
+              (natural monuments such as old trees, rocks and springs). Yellow triangles are
+              point Naturdenkmäler; yellow outlined areas are area Naturdenkmäler. With Monuments
+              on, the spot card shows the official record of the monument or area under the pin or
+              the target.
             </p>
           </section>
 

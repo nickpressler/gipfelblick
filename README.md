@@ -9,8 +9,9 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
   there; labels that would overlap are left out.
 - **3D toggle** when you want to tilt, spin and lift the land. The 3D land builds around the
   middle of the 2D map and shows a wide window: 5, 8 or 12 km across. Double-click or double-tap
-  to zoom to a spot. A single click reads a height. Hold the ground (mouse or finger) to move the
-  orbit point and the rendered area to that spot. Zooming never recenters the land.
+  to zoom to a spot. A single click opens a spot card for that point. Hold the ground (mouse or
+  finger) to move the orbit point and the rendered area to that spot. Zooming never recenters the
+  land.
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
   always there. Summit markers from OpenStreetMap appear only in close-up views.
 - **Compare**: pull a divider left or right to compare two map types of the same place side by
@@ -20,7 +21,18 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
   adds depth; turn the colours off to pick another 3D surface)
 - **Monuments**: one toggle shows official Bodendenkmäler (known archaeological sites, from the
   BLfD) and Naturdenkmäler (natural monuments, from the LfU) over every 2D map type, in Compare
-  and on the 3D land, also over height colours. The toggle is saved with your view settings.
+  and on the 3D land, also over height colours. Red areas are Bodendenkmäler; yellow triangles are
+  point Naturdenkmäler and yellow outlined areas are area Naturdenkmäler. The toggle is saved
+  with your view settings.
+- **Spot cards**: a click on the 2D map or the 3D land drops a temporary pin and opens a card with
+  the official height, WGS84 and UTM coordinates, nearest place and, with Monuments on, the
+  official Boden- or Naturdenkmal record from the same WMS layers. The card does not replace the
+  main pin; **Make this the place** moves the main pin there. A map click no longer drops a
+  permanent pin.
+- **Target**: a crosshair in the middle of the 2D map or 3D land with a live card for the spot
+  under it (height, coordinates, nearest place and monument info). It works while you pan the map
+  or turn the 3D land; in 3D it stops the automatic spin so the centre stays still. Saved as
+  `gb_crosshair` (`cross=1/0` in a link).
 - **Measure tool**: a spot height, distance with climb, descent and height profile, or area and
   edge length
 - **Projects and artifacts**: save a location, a measurement or a map comparison as an artifact
@@ -51,7 +63,9 @@ The static site goes to `dist/`.
 - The 2D map streams WMS tiles (EPSG:3857, 512 px) for the surface you pick and keeps them in the
   service worker cache, so panning back is instant. When **Monuments** is on, transparent 512 px
   WMS tiles from the BLfD and LfU services sit above the base surface and above the height
-  colours, on both sides of Compare.
+  colours, on both sides of Compare. Spot cards read the official GetFeatureInfo of the same
+  layers: BLfD in WGS84 GML, LfU in UTM 32N GeoJSON with a hit area that matches the yellow
+  triangle. The target card waits for the map or 3D camera to rest before it asks the services.
 - On the 3D land, the monument layer is one transparent image of the current area, drawn on its
   own layer above the land. It works over every surface and over height colours, and switching
   the layer on or off does not reload the land or its textures. The monument layer is not part
@@ -60,7 +74,7 @@ The static site goes to `dist/`.
   requests, about 2 s in one round) and draw the coloured relief locally, with the official LiDAR
   hillshade showing through for fine detail. Finished overlays are cached as images per area, so
   turning the colours back on is instant.
-- A pin height is a single 1-point helper request (about 1 s).
+- A pin or spot-card height is a single 1-point helper request (about 1 s).
 - 3D loads only when you switch it on, around the middle of the 2D map, in three steps:
   - **First land**: a 17 × 17 coarse height grid plus the pin (290 points, one helper request)
     and a quick 512 px base image of the surface that is shown (height colours are built locally
@@ -109,7 +123,7 @@ The project stays well inside the Cloudflare Free plan:
 | Item | This project | Free plan limit |
 | --- | --- | --- |
 | Files in the built site | under 40 | 20,000 |
-| Largest built file | under 2 MB | 25 MiB |
+| Largest built file | about 2.1 MB | 25 MiB |
 | Pages builds per month | manual deploys only | 500 |
 | Height helper script | 2.9 KB | 64 MiB |
 | Height helper requests | 19 per height-colour area, 1 per pin, 1 per measure line, 19 per new 3D view | 100,000 per day |
@@ -126,8 +140,9 @@ helper there).
 - Maps: DOP20 aerial photos, relief, historical maps (Positionsblätter and Uraufnahme)
 - Monuments: Bodendenkmäler from the Bayerisches Landesamt für Denkmalpflege (BLfD), CC BY-ND 4.0,
   shown unchanged from the public Denkmal-Daten WMS; Naturdenkmäler from the Bayerisches
-  Landesamt für Umwelt (LfU), CC BY 4.0, from the public Schutzgebiete WMS
-- Search: OpenStreetMap via Photon
+  Landesamt für Umwelt (LfU), CC BY 4.0, from the public Schutzgebiete WMS. Spot-card site text
+  comes from the GetFeatureInfo of the same official layers.
+- Search and nearest place names: OpenStreetMap via Photon (reverse lookup for spot cards)
 - Summits: named peaks with elevation from OpenStreetMap (ODbL), stored in `public/data/summits.json`
 - City names, coordinates and population: OpenStreetMap (ODbL), stored in `src/data/cities.ts`
 

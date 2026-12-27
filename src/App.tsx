@@ -68,6 +68,7 @@ import { reverseGeocode } from './lib/placeSearch';
 import { summitToPlace, type Summit } from './lib/summits';
 import { FULL_DOCK_QUERY, MOBILE_QUERY, useInstallState } from './hooks/useInstallState';
 import { useMediaQuery } from './hooks/useMediaQuery';
+import { useSpotReport, type SpotTarget } from './hooks/useSpotReport';
 import { Sidebar } from './components/Sidebar';
 import { Stage, type PinHeightStatus } from './components/Stage';
 import type { FlyRequest, InitialMapView } from './components/MapView';
@@ -90,6 +91,7 @@ interface InitialState {
   style: SurfaceStyle;
   colors: boolean;
   monuments: boolean;
+  crosshair: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   view3d: boolean;
@@ -233,6 +235,10 @@ function getInitialState(): InitialState {
   else if (monParam === '0') monuments = false;
   else monuments = storedMonuments === '1';
 
+  const crossParam = params.get('cross');
+  const storedCrosshair = readRaw('gb_crosshair');
+  const crosshair = crossParam === '1' || (crossParam !== '0' && storedCrosshair === '1');
+
   const area = readParamEnum(params, 'area', AREA_VALUES) ?? readEnum('gb_area', AREA_VALUES, 'balanced');
   const exag = readParamEnum(params, 'relief', EXAG_VALUES) ?? readEnum('gb_exag', EXAG_VALUES, 'clear');
 
@@ -262,7 +268,7 @@ function getInitialState(): InitialState {
     initialView = { fitBavaria: true, lon: 11.35, lat: 48.85, zoom: 6.9 };
   }
 
-  return { place, style, colors, monuments, area, exag, view3d, compare, initialView, measure, measureName };
+  return { place, style, colors, monuments, crosshair, area, exag, view3d, compare, initialView, measure, measureName };
 }
 
 /** A friendly default name for a measurement that is about to be saved. */
@@ -302,6 +308,10 @@ export function App() {
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const [spin, setSpin] = useState(!prefersReducedMotion);
   const [probe, setProbe] = useState<ProbeInfo | null>(null);
+  const [crosshair, setCrosshair] = useState(initial.crosshair);
+  const [spotPin, setSpotPin] = useState<{ lat: number; lon: number; zoom: number; token: number } | null>(null);
+  const [center3dRaw, setCenter3dRaw] = useState<{ lat: number; lon: number; height: number } | null>(null);
+  const spotSeq = useRef(0);
   const [resetSignal, setResetSignal] = useState(0);
   const [flyRequest, setFlyRequest] = useState<FlyRequest | null>(null);
 
@@ -361,6 +371,8 @@ export function App() {
     [],
   );
 
+  const view3dRef = useRef(view3d);
+  view3dRef.current = view3d;
   const requestSeq = useRef(0);
   const lastStablePlaceRef = useRef<Place>(initial.place);
   // Help says the device location is never saved. Saving and sharing use the last real place instead.
@@ -597,6 +609,20 @@ export function App() {
     setProbe(null);
   }, [currentKey]);
 
+  // A temporary spot pin belongs to the view it was dropped on; a new place clears it.
+  useEffect(() => {
+    setSpotPin(null);
+  }, [place.id, place.lat, place.lon]);
+
+  // The centre target needs a steady view, so stop the automatic spin while it is on.
+  useEffect(() => {
+    if (view3d && crosshair && spin) setSpin(false);
+  }, [view3d, crosshair, spin]);
+
+  useEffect(() => {
+    if (!view3d || !crosshair) setCenter3dRaw(null);
+  }, [view3d, crosshair]);
+
   // Keep the address bar shareable and remember the view settings. The open measurement and
   // the 2D map centre and zoom are part of the address, so reloading or copying the address
   // bar brings the same view back.
@@ -621,17 +647,18 @@ export function App() {
       window.localStorage.setItem('gb_style', style);
       window.localStorage.setItem('gb_colors', colors ? '1' : '0');
       window.localStorage.setItem('gb_monuments', monuments ? '1' : '0');
+      window.localStorage.setItem('gb_crosshair', crosshair ? '1' : '0');
       window.localStorage.setItem('gb_area', area);
       window.localStorage.setItem('gb_exag', exag);
       if (PLACES_BY_ID[shareable.id]) window.localStorage.setItem('gb_last_place', shareable.id);
     } catch {
       // Ignore blocked storage.
     }
-  }, [place, style, colors, monuments, area, exag, view3d, compare, measureOpen, measureMode, measurePoints, measureName, mapViewport, shareablePlace]);
+  }, [place, style, colors, monuments, crosshair, area, exag, view3d, compare, measureOpen, measureMode, measurePoints, measureName, mapViewport, shareablePlace]);
 
-  // Escape clears a height reading when it has focus outside the 3D view.
+  // Escape closes a spot card or a height reading when focus is outside the 3D view.
   useEffect(() => {
-    if (!probe) return;
+    if (!probe && !spotPin) return;
     const onKey = (e: KeyboardEvent) => {
       if (
         e.key === 'Escape' &&
@@ -644,15 +671,17 @@ export function App() {
         saveKind === null
       ) {
         setProbe(null);
+        setSpotPin(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [probe, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, projectsOpen, saveKind]);
+  }, [probe, spotPin, helpOpen, dataOpen, installOpen, libraryOpen, settingsOpen, projectsOpen, saveKind]);
 
   const handleSelectPlace = useCallback(
     (next: Place) => {
       setProbe(null);
+      setSpotPin(null);
       const source = next.source ?? (PLACES_BY_ID[next.id] ? 'curated' : 'search');
       const resolved = { ...next, source };
       setPlace((current) => {
@@ -677,6 +706,7 @@ export function App() {
     (summit: Summit) => {
       const next = summitToPlace(summit);
       setProbe(null);
+      setSpotPin(null);
       setPlace(next);
       flyToPlace(next, 14.4);
     },
@@ -696,6 +726,7 @@ export function App() {
         source: 'map',
       };
       setProbe(null);
+      setSpotPin(null);
       setPlace(next);
       const zoom = city.tier <= 2 ? 11.8 : city.tier === 3 ? 12.4 : 12.8;
       flyToPlace(next, zoom);
@@ -715,6 +746,7 @@ export function App() {
       source: 'map',
     };
     setProbe(null);
+    setSpotPin(null);
     setPlace(base);
 
     reverseAbortRef.current?.abort();
@@ -738,6 +770,37 @@ export function App() {
         // Keep the friendly "Dropped pin" name if reverse search is unavailable.
       });
   }, []);
+
+  /** A map click drops a temporary spot pin and opens its info card. */
+  const handleSpotClick = useCallback((lat: number, lon: number, zoom: number) => {
+    spotSeq.current += 1;
+    setSpotPin({ lat, lon, zoom, token: spotSeq.current });
+  }, []);
+
+  /** Move the main place pin to the spot that is open in the info card. */
+  const handleSpotUse = useCallback(
+    (lat: number, lon: number) => {
+      setSpotPin(null);
+      handleMapPick(lat, lon);
+    },
+    [handleMapPick],
+  );
+
+  const handleSpotClose = useCallback(() => {
+    setSpotPin(null);
+  }, []);
+
+  const handleCrosshairChange = useCallback((next: boolean) => {
+    setCrosshair(next);
+    if (!next && view3dRef.current) setCenter3dRaw(null);
+  }, []);
+
+  const handleCenterSpot = useCallback(
+    (info: { lat: number; lon: number; height: number } | null) => {
+      setCenter3dRaw(info);
+    },
+    [],
+  );
 
   const handleNearMe = useCallback(() => {
     if (locating) return;
@@ -873,6 +936,7 @@ export function App() {
 
   const handleMeasureToggle = useCallback(() => {
     setProbe(null);
+    setSpotPin(null);
     if (measureOpen) {
       setMeasureOpen(false);
       setMeasurePoints([]);
@@ -907,6 +971,8 @@ export function App() {
 
   const handleViewChange = useCallback(
     (next: ViewKind) => {
+      setSpotPin(null);
+      setCenter3dRaw(null);
       if (next === '3d') {
         closeMeasure();
         if (compare) {
@@ -1259,6 +1325,7 @@ export function App() {
       closeMeasure();
       setProjectsOpen(false);
       setProbe(null);
+      setSpotPin(null);
       const { view } = item;
       // Artifacts never hold the device location; fall back to the last real place if an old one does.
       const targetPlace = shareablePlace(view.place);
@@ -1455,6 +1522,36 @@ export function App() {
       ? monumentOverlay.canvas
       : null;
 
+  // Data for the temporary spot: a 2D map click or a 3D ground click.
+  const clickedTarget: SpotTarget | null = view3d
+    ? probe
+      ? { lat: probe.lat, lon: probe.lon, zoom: 11.5, seedHeight: probe.height, token: 'probe-3d' }
+      : null
+    : spotPin
+      ? { lat: spotPin.lat, lon: spotPin.lon, zoom: spotPin.zoom, token: spotPin.token }
+      : null;
+  const clickedReport = useSpotReport(clickedTarget, monuments);
+
+  // Data for the ground under the centre target. It waits a moment for a resting view,
+  // while the 3D card still follows the terrain at once through its known height.
+  const centerTarget: SpotTarget | null =
+    crosshair && !measureOpen
+      ? view3d
+        ? center3dRaw
+          ? {
+              lat: center3dRaw.lat,
+              lon: center3dRaw.lon,
+              zoom: 11.5,
+              seedHeight: center3dRaw.height,
+              token: 'centre-3d',
+            }
+          : null
+        : mapViewport
+          ? { lat: mapViewport.lat, lon: mapViewport.lon, zoom: mapViewport.zoom, token: 'centre-2d' }
+          : { lat: place.lat, lon: place.lon, zoom: 13.5, token: 'centre-2d' }
+      : null;
+  const centreReport = useSpotReport(centerTarget, monuments, view3d ? 420 : 220);
+
   return (
     <div className="app">
       <Sidebar
@@ -1511,6 +1608,13 @@ export function App() {
         onStyle={handleStyleChange}
         onColors={handleColorsChange}
         onMonuments={handleMonumentsChange}
+        crosshair={crosshair}
+        spotReport={clickedReport}
+        centreReport={centreReport}
+        onCrosshair={handleCrosshairChange}
+        onSpotUse={handleSpotUse}
+        onSpotClose={handleSpotClose}
+        onCenterSpot={handleCenterSpot}
         onArea={handleAreaChange}
         onExag={handleExagChange}
         onSpin={setSpin}
@@ -1526,7 +1630,7 @@ export function App() {
         onInstall={handleInstallClick}
         onRetry={handleRetry}
         onView={handleViewChange}
-        onMapPick={handleMapPick}
+        onMapPick={handleSpotClick}
         onSummitPick={handleSummitPick}
         onCityPick={handleCityPick}
         on3dRecenter={handle3dRecenter}

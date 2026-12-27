@@ -240,8 +240,7 @@ export async function reverseGeocode(lat: number, lon: number, signal?: AbortSig
     lon: lon.toFixed(6),
     lat: lat.toFixed(6),
     lang: 'en',
-    limit: '3',
-    bbox: BAVARIA_BBOX,
+    limit: '5',
   });
   const res = await fetch(`${PHOTON_BASE}/reverse?${params.toString()}`, {
     signal,

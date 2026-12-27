@@ -14,6 +14,8 @@ import { TerrainScene } from '../lib/threeScene';
 
 export interface TerrainCanvasHandle {
   clearProbe(): void;
+  /** Place the 3D probe card again after its content changed height. */
+  refreshProbeLabel(): void;
   /** Keep the camera where it is when the next terrain arrives (used after a click in 3D). */
   keepViewOnNextTerrain(): void;
 }
@@ -40,6 +42,9 @@ interface TerrainCanvasProps {
   onToggleSpin(): void;
   onRequestClearProbe(): void;
   onRequestReset(): void;
+  /** True while the centre target is on: report the ground under the middle of the view. */
+  centerProbe: boolean;
+  onCenterSpot(info: { lat: number; lon: number; height: number } | null): void;
 }
 
 export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>(function TerrainCanvas(
@@ -63,6 +68,8 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     onToggleSpin,
     onRequestClearProbe,
     onRequestReset,
+    centerProbe,
+    onCenterSpot,
   },
   ref,
 ) {
@@ -81,6 +88,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     onToggleSpin,
     onRequestClearProbe,
     onRequestReset,
+    onCenterSpot,
   });
   callbacksRef.current = {
     onProbe,
@@ -91,6 +99,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     onToggleSpin,
     onRequestClearProbe,
     onRequestReset,
+    onCenterSpot,
   };
 
   const initialRef = useRef({
@@ -102,13 +111,25 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     spin,
     reserveRightPx,
     probeLabelRef,
+    centerProbe,
   });
-  initialRef.current = { terrain, style, monuments, monumentOverlay, exaggeration, spin, reserveRightPx, probeLabelRef };
+  initialRef.current = {
+    terrain,
+    style,
+    monuments,
+    monumentOverlay,
+    exaggeration,
+    spin,
+    reserveRightPx,
+    probeLabelRef,
+    centerProbe,
+  };
 
   useImperativeHandle(
     ref,
     () => ({
       clearProbe: () => sceneRef.current?.clearProbe(),
+      refreshProbeLabel: () => sceneRef.current?.refreshProbeLabel(),
       keepViewOnNextTerrain: () => {
         keepNextRef.current = performance.now();
       },
@@ -127,6 +148,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
         onOutsidePick: () => callbacksRef.current.onOutsidePick(),
         onUserInteract: () => callbacksRef.current.onUserInteract(),
         onAzimuth: (angle) => callbacksRef.current.onAzimuth(angle),
+        onCenterSpot: (info) => callbacksRef.current.onCenterSpot(info),
       });
       sceneRef.current = scene;
       const initial = initialRef.current;
@@ -136,6 +158,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
       scene.setSpin(initial.spin);
       scene.setProbeLabelElement(initial.probeLabelRef.current);
       scene.setMonumentOverlay(initial.monumentOverlay, initial.monuments);
+      scene.setCenterProbeEnabled(initial.centerProbe);
       if (initial.terrain) scene.setTerrain(initial.terrain);
     } catch (err) {
       console.error('3D view failed to start', err);
@@ -188,6 +211,10 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   useEffect(() => {
     if (resetSignal > 0) sceneRef.current?.resetView(true);
   }, [resetSignal]);
+
+  useEffect(() => {
+    sceneRef.current?.setCenterProbeEnabled(centerProbe);
+  }, [centerProbe]);
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const scene = sceneRef.current;

@@ -808,46 +808,34 @@
   color: var(--ink);
 }
 
-/* ——— Height probe label ——— */
+/* ——— Height probe label (3D click) ——— */
 
 .probe-tag {
   position: absolute;
   left: 0;
   top: 0;
   z-index: 5;
-  min-width: 136px;
-  max-width: 230px;
-  padding: 8px 28px 9px 12px;
-  border-radius: 13px;
-  background: rgba(250, 247, 240, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  color: var(--ink);
-  box-shadow: var(--shadow-lg);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
+  width: max-content;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transform: translate(-50%, -100%);
   will-change: left, top;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
-.probe-tag::after {
+.probe-tag.has-card::after {
   content: '';
   position: absolute;
   left: 50%;
-  bottom: -6px;
-  width: 11px;
-  height: 11px;
-  background: rgba(250, 247, 240, 0.97);
-  border-right: 1px solid rgba(255, 255, 255, 0.7);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.7);
+  bottom: -5px;
+  width: 12px;
+  height: 12px;
+  background: rgba(250, 247, 240, 0.985);
+  border-right: 1px solid rgba(255, 255, 255, 0.75);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75);
   border-radius: 0 0 3px 0;
   transform: translateX(-50%) rotate(45deg);
+  box-shadow: 3px 3px 6px rgba(7, 24, 19, 0.1);
 }
 
 .probe-kicker {
@@ -896,6 +884,398 @@
 .probe-close:hover {
   background: #dfd7c7;
   color: var(--ink);
+}
+
+/* ——— Spot info card: 2D pin, 3D probe and centre target ——— */
+
+.spot-card {
+  position: relative;
+  z-index: 1;
+  width: 286px;
+  max-width: 100%;
+  padding: 10px 12px 11px;
+  border-radius: 15px;
+  background: rgba(250, 247, 240, 0.985);
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  color: var(--ink);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.probe-tag .spot-card {
+  pointer-events: auto;
+  max-height: min(300px, calc(100vh - 150px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.spot-popup-anchor .spot-card {
+  max-height: min(380px, calc(100vh - 140px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.spot-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.spot-card__kicker {
+  font-size: 8.8px;
+  font-weight: 780;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: #7c8c83;
+  line-height: 1.2;
+}
+
+.spot-card__close {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  margin: -4px -5px -4px 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: #ece6d9;
+  color: #4d6258;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.spot-card__close:hover {
+  background: #dfd7c7;
+  color: var(--ink);
+}
+
+.spot-card__close:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.spot-card__height {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 25px;
+}
+
+.spot-card__height > svg {
+  align-self: center;
+  flex: none;
+  color: #4f665a;
+}
+
+.spot-card__height strong {
+  font-family: var(--font-display);
+  font-weight: 560;
+  font-size: 22px;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.spot-card__height-label {
+  font-size: 10.5px;
+  font-weight: 560;
+  color: #6e7e75;
+}
+
+.spot-card__pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 580;
+  color: #5f7067;
+  line-height: 1.3;
+  padding: 4px 0 3px;
+}
+
+.spot-card__facts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.spot-card__fact {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 560;
+  color: #5c6f65;
+  line-height: 1.35;
+}
+
+.spot-card__coords {
+  white-space: nowrap;
+  font-weight: 620;
+  color: #40574c;
+}
+
+.spot-card__utm {
+  font-size: 9.8px;
+  font-weight: 520;
+  color: #7a8b82;
+  letter-spacing: 0.01em;
+}
+
+.spot-card__place {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  color: #40574c;
+}
+
+.spot-card__place svg {
+  flex: none;
+  margin-top: 2px;
+  color: #6b7d73;
+}
+
+.spot-card__muted {
+  color: #7a8b82;
+  font-weight: 520;
+}
+
+.spot-card__monuments {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  margin-top: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spot-card__monument-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 560;
+  color: #63756b;
+  line-height: 1.35;
+}
+
+.spot-card__monument-note--empty {
+  color: #7f8e85;
+  font-weight: 520;
+}
+
+.spot-monument-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spot-monument {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  background: #f1ecdf;
+  border: 1px solid rgba(18, 39, 31, 0.06);
+}
+
+.spot-monument__top {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.spot-monument__badge {
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 8.6px;
+  font-weight: 790;
+  letter-spacing: 0.075em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.spot-monument__badge--boden {
+  background: #f3d6c3;
+  color: #784222;
+}
+
+.spot-monument__badge--natur {
+  background: #f7e08d;
+  color: #5b470b;
+}
+
+.spot-monument__name {
+  margin: 0;
+  font-size: 11.8px;
+  font-weight: 680;
+  line-height: 1.3;
+  color: #20382e;
+}
+
+.spot-monument__desc {
+  margin: 0;
+  font-size: 11.2px;
+  font-weight: 520;
+  line-height: 1.38;
+  color: #354a40;
+}
+
+.spot-monument__meta {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 10px;
+  font-weight: 540;
+  line-height: 1.35;
+  color: #65766c;
+}
+
+.spot-monument__meta span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.spot-card__source {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.2px;
+  font-weight: 560;
+  color: #84938a;
+  line-height: 1.25;
+}
+
+.spot-card__source svg {
+  flex: none;
+}
+
+.spot-card__use {
+  margin-top: 1px;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: none;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--cream);
+  font-size: 11.5px;
+  font-weight: 680;
+  transition: background 0.15s ease;
+}
+
+.spot-card__use:hover {
+  background: var(--forest);
+}
+
+.spot-card__use:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ——— Centre target reticle and data card ——— */
+
+.center-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(5, 20, 15, 0.8));
+  animation: targetIn 0.16s ease-out;
+}
+
+.center-cross::before,
+.center-cross::after {
+  content: '';
+  position: absolute;
+  background: #fffdf8;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(8, 28, 22, 0.65);
+}
+
+.center-cross::before {
+  left: 50%;
+  top: 0;
+  width: 2px;
+  height: 34px;
+  transform: translateX(-50%);
+}
+
+.center-cross::after {
+  top: 50%;
+  left: 0;
+  height: 2px;
+  width: 34px;
+  transform: translateY(-50%);
+}
+
+.center-cross__ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 15px;
+  height: 15px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid var(--lime);
+  background: rgba(9, 28, 22, 0.3);
+  box-shadow: 0 0 0 1.5px rgba(8, 28, 22, 0.7), inset 0 0 0 1.5px rgba(8, 28, 22, 0.35);
+}
+
+@keyframes targetIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(1.2);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+.center-spot {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 27px);
+  transform: translateX(-50%);
+  z-index: 7;
+  width: min(286px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+.center-spot .spot-card {
+  width: 100%;
+  pointer-events: auto;
+  max-height: min(380px, calc(100vh - 200px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ——— Notices, loader, error ——— */
@@ -1238,12 +1618,7 @@
 }
 
 .stage--mobile .probe-tag {
-  min-width: 126px;
-  padding: 7px 26px 8px 11px;
-}
-
-.stage--mobile .probe-tag strong {
-  font-size: 19px;
+  width: min(286px, calc(100vw - 24px));
 }
 
 .stage--mobile .top-notice {
@@ -1497,5 +1872,94 @@
     bottom: calc(16px + var(--safe-bottom));
     font-size: 12.5px;
     border-radius: 14px;
+  }
+
+  .stage--mobile .spot-card {
+    width: min(286px, calc(100vw - 24px));
+    scrollbar-width: none;
+  }
+
+  .stage--mobile .spot-card::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stage--mobile .spot-popup {
+    display: none;
+  }
+
+  .stage--mobile.has-spot-card .map-layer .maplibregl-ctrl-bottom-right {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .stage--mobile .probe-tag .spot-card {
+    max-height: min(190px, calc(100dvh - 150px));
+    overflow-y: auto;
+    padding: 8px 10px 9px;
+  }
+
+  .stage--mobile .spot-popup-anchor .spot-card {
+    max-height: min(250px, 40dvh);
+    overflow-y: auto;
+  }
+
+  .stage--mobile.is-targeting .stage-place--mobile,
+  .stage--mobile.has-spot-card .stage-place--mobile {
+    display: none;
+  }
+
+  .stage--mobile .mobile-spot-card {
+    position: absolute;
+    left: 10px;
+    right: 80px;
+    bottom: 24px;
+    z-index: 7;
+    pointer-events: none;
+  }
+
+  .stage--mobile .mobile-spot-card .spot-card {
+    width: 100%;
+    pointer-events: auto;
+    max-height: min(230px, 46dvh);
+    overflow-y: auto;
+    padding: 8px 10px 9px;
+  }
+
+  .stage--mobile .center-cross {
+    width: 30px;
+    height: 30px;
+  }
+
+  .stage--mobile .center-cross::before {
+    height: 30px;
+  }
+
+  .stage--mobile .center-cross::after {
+    width: 30px;
+  }
+
+  .stage--mobile .center-spot {
+    left: 10px;
+    right: 80px;
+    top: auto;
+    bottom: 24px;
+    width: auto;
+    transform: none;
+  }
+
+  .stage--mobile .center-spot .spot-card {
+    width: 100%;
+    max-height: 148px;
+    overflow-y: auto;
+    padding: 8px 10px 9px;
+    gap: 4px;
+  }
+
+  .stage--mobile .center-spot .spot-card__height strong {
+    font-size: 19px;
+  }
+
+  .stage--mobile .spot-card__use {
+    height: 30px;
   }
 }

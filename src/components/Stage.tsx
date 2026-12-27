@@ -5,6 +5,7 @@ import {
   CircleAlert,
   CircleHelp,
   Columns2,
+  Crosshair,
   Database,
   Download,
   Info,
@@ -28,6 +29,7 @@ import type {
   OverlayInfo,
   Place,
   ProbeInfo,
+  SpotReport,
   SurfaceStyle,
   TerrainPayload,
   TerrainSurface,
@@ -42,7 +44,7 @@ import {
 } from '../types';
 import type { City } from '../data/cities';
 import { CATEGORY_META, PLACES_BY_ID } from '../data/places';
-import { formatCoord, formatMeters } from '../lib/format';
+import { formatMeters } from '../lib/format';
 import { relativeHeightGradient } from '../lib/palette';
 import type { MeasureMode, MeasurePoint, MeasureProfile } from '../lib/measure';
 import type { MapViewport } from '../lib/projects';
@@ -50,6 +52,7 @@ import type { Summit } from '../lib/summits';
 import { LogoMark } from './Logo';
 import { MapView, type FlyRequest, type InitialMapView } from './MapView';
 import { MeasurePanel } from './MeasurePanel';
+import { SpotCard } from './SpotCard';
 import { TerrainCanvas, type TerrainCanvasHandle } from './TerrainCanvas';
 import { StyleGlyph, ViewSettings } from './ViewSettings';
 
@@ -68,6 +71,12 @@ interface StageProps {
   style: SurfaceStyle;
   colors: boolean;
   monuments: boolean;
+  /** Centre target shown: read height, place and site data at the middle of the view. */
+  crosshair: boolean;
+  /** Data for the temporary 2D spot pin or the 3D probe. */
+  spotReport: SpotReport | null;
+  /** Data for the spot under the centre target. */
+  centreReport: SpotReport | null;
   monumentOverlay: HTMLCanvasElement | null;
   area: AreaPreset;
   exag: ExagPreset;
@@ -97,6 +106,10 @@ interface StageProps {
   onStyle(style: SurfaceStyle): void;
   onColors(colors: boolean): void;
   onMonuments(monuments: boolean): void;
+  onCrosshair(crosshair: boolean): void;
+  onSpotUse(lat: number, lon: number): void;
+  onSpotClose(): void;
+  onCenterSpot(info: { lat: number; lon: number; height: number } | null): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -112,7 +125,7 @@ interface StageProps {
   onInstall(): void;
   onRetry(): void;
   onView(view: ViewKind): void;
-  onMapPick(lat: number, lon: number): void;
+  onMapPick(lat: number, lon: number, zoom: number): void;
   onSummitPick(summit: Summit): void;
   onCityPick(city: City): void;
   on3dRecenter(info: { lat: number; lon: number; height: number }): void;
@@ -146,6 +159,9 @@ export function Stage({
   style,
   colors,
   monuments,
+  crosshair,
+  spotReport,
+  centreReport,
   monumentOverlay,
   area,
   exag,
@@ -175,6 +191,10 @@ export function Stage({
   onStyle,
   onColors,
   onMonuments,
+  onCrosshair,
+  onSpotUse,
+  onSpotClose,
+  onCenterSpot,
   onArea,
   onExag,
   onSpin,
@@ -222,10 +242,18 @@ export function Stage({
   // Height colours are a layer on top of any surface; in 3D that layer is the 'heights' texture.
   const effective3d: TerrainSurface = colors ? 'heights' : style;
   const measureActive = isMap && measureOpen;
+  const targetActive = crosshair && !measureActive;
+  // On phones the 2D pin card sits above the bottom sheet instead of inside the map.
+  const mobilePinCard = isMobileUi && isMap && spotReport != null;
 
   useEffect(() => {
     if (!probe) canvasRef.current?.clearProbe();
   }, [probe]);
+
+  // The 3D probe card changes height when its data arrives; keep it inside the view.
+  useEffect(() => {
+    if (probe && spotReport) canvasRef.current?.refreshProbeLabel();
+  }, [probe, spotReport]);
 
   const liveHeight = view3d && fresh && terrain ? (terrain.heights.pinHeight ?? terrain.heights.centerHeight) : null;
   const shownHeight = isMap
@@ -302,7 +330,7 @@ export function Stage({
   const canvasLabel =
     status === 'loading' && !terrain
       ? `3D terrain viewer. Loading ${place.name}.`
-      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Hold the ground to move the orbit point and the rendered area there. Click the ground to read a height. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the height at the center, and 0 resets the view.`;
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Hold the ground to move the orbit point and the rendered area there. Click the ground to read the height and site data of a spot. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the spot at the centre, and 0 resets the view.`;
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
@@ -330,7 +358,9 @@ export function Stage({
     <main
       className={`stage ${isMap ? 'stage--map' : 'stage--3d'} ${isMobileUi ? 'stage--mobile' : ''} ${
         showCompactControls ? 'stage--compact' : ''
-      } ${measureActive ? 'stage--measuring' : ''} ${status === 'error' && view3d ? 'is-error' : ''}`}
+      } ${targetActive ? 'is-targeting' : ''} ${mobilePinCard ? 'has-spot-card' : ''} ${
+        measureActive ? 'stage--measuring' : ''
+      } ${status === 'error' && view3d ? 'is-error' : ''}`}
       aria-label={isMap ? 'Map of Bavaria' : '3D terrain viewer'}
       aria-busy={view3d && status === 'loading'}
     >
@@ -350,7 +380,10 @@ export function Stage({
           measureActive={measureActive}
           measureMode={measureMode}
           measurePoints={measurePoints}
+          spot={spotReport}
           onPick={onMapPick}
+          onSpotUse={onSpotUse}
+          onSpotClose={onSpotClose}
           onSummitPick={onSummitPick}
           onCityPick={onCityPick}
           onMeasurePoint={onMeasurePoint}
@@ -387,30 +420,44 @@ export function Stage({
             onToggleSpin={onToggleSpin}
             onRequestClearProbe={onRequestClearProbe}
             onRequestReset={onResetView}
+            centerProbe={targetActive}
+            onCenterSpot={onCenterSpot}
           />
 
           <div
             ref={probeTagRef}
-            className="probe-tag"
+            className={`probe-tag ${probe && spotReport ? 'has-card' : ''}`}
             role="status"
             aria-live="polite"
           >
-            {probe && (
-              <>
-                <button
-                  type="button"
-                  className="probe-close"
-                  onClick={() => onProbe(null)}
-                  aria-label="Close height reading"
-                >
-                  <X size={12} aria-hidden="true" />
-                </button>
-                <span className="probe-kicker">Height here</span>
-                <strong>{formatMeters(probe.height)}</strong>
-                <span className="probe-coords">{formatCoord(probe.lat, probe.lon)}</span>
-              </>
+            {probe && spotReport && (
+              <SpotCard report={spotReport} variant="probe" onClose={() => onProbe(null)} />
             )}
           </div>
+        </div>
+      )}
+
+      {targetActive && !spotReport && (
+        <>
+          <div className="center-cross" aria-hidden="true">
+            <span className="center-cross__ring" />
+          </div>
+          {centreReport && (
+            <div className="center-spot">
+              <SpotCard report={centreReport} variant="centre" />
+            </div>
+          )}
+        </>
+      )}
+
+      {mobilePinCard && spotReport && (
+        <div className="mobile-spot-card">
+          <SpotCard
+            report={spotReport}
+            variant="pin"
+            onClose={onSpotClose}
+            onUse={() => onSpotUse(spotReport.lat, spotReport.lon)}
+          />
         </div>
       )}
 
@@ -530,6 +577,24 @@ export function Stage({
         </div>
       )}
 
+      {isMobileUi && !measureActive && (
+        <button
+          type="button"
+          className={`target-pill target-pill--mobile ${crosshair ? 'is-on' : ''}`}
+          aria-pressed={crosshair}
+          onClick={() => onCrosshair(!crosshair)}
+          aria-label="Centre target"
+          title={
+            crosshair
+              ? 'Centre target on — read the spot in the middle of the view'
+              : 'Centre target — read height, place and site info at the middle of the view'
+          }
+        >
+          <Crosshair size={15} aria-hidden="true" />
+          <span>Target</span>
+        </button>
+      )}
+
       {!isMobileUi && (
         <div className="stage-toolbar" role="group" aria-label="View">
           <div className="seg-pill view-switch" role="group" aria-label="Map or 3D">
@@ -554,6 +619,21 @@ export function Stage({
               <span>3D</span>
             </button>
           </div>
+          <button
+            type="button"
+            className={`target-pill ${targetActive ? 'is-on' : ''}`}
+            aria-pressed={crosshair}
+            onClick={() => onCrosshair(!crosshair)}
+            aria-label="Centre target"
+            title={
+              crosshair
+                ? 'Centre target on — read the spot in the middle of the view'
+                : 'Centre target — read height, place and site info at the middle of the view'
+            }
+          >
+            <Crosshair size={15} aria-hidden="true" />
+            <span>Target</span>
+          </button>
         </div>
       )}
 
@@ -693,7 +773,7 @@ export function Stage({
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
-              <span>Hold the ground to move the orbit point and area there · Click to read a height · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
+              <span>Hold the ground to move the orbit point and area there · Click to read spot data · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
             </div>
           )}
 

@@ -188,6 +188,32 @@ export interface ProbeInfo {
   lon: number;
 }
 
+/** Official site data for one spot: a Boden- or Naturdenkmal from the WMS feature info. */
+export type MonumentKind = 'bodendenkmal' | 'naturdenkmal';
+
+export interface MonumentInfo {
+  kind: MonumentKind;
+  id: string | null;
+  name: string | null;
+  description: string | null;
+  status: string | null;
+  areaHa: string | null;
+  shape: string | null;
+}
+
+/** All data shown in a spot card for a clicked pin, a 3D probe or the centre target. */
+export interface SpotReport {
+  lat: number;
+  lon: number;
+  height: number | null;
+  heightStatus: 'loading' | 'ready' | 'none' | 'error';
+  placeName: string | null;
+  county: string | null;
+  placeStatus: 'loading' | 'ready' | 'none';
+  monuments: MonumentInfo[];
+  monumentsStatus: 'off' | 'loading' | 'ready' | 'error';
+}
+
 export type ToastTone = 'info' | 'error' | 'success';
 
 export interface ToastData {

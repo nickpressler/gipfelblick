@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
+import { createPortal } from 'react-dom';
+import { Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { CircleAlert, GripVertical } from 'lucide-react';
-import type { CompareState, OverlayInfo, Place, SurfaceStyle } from '../types';
+import type { CompareState, OverlayInfo, Place, SpotReport, SurfaceStyle } from '../types';
 import { STYLE_META } from '../types';
+import { SpotCard } from './SpotCard';
 import { CITIES, CITY_MIN_ZOOM, type City } from '../data/cities';
 import {
   LAYER_BODENDENKMAL,
@@ -67,7 +69,11 @@ interface MapViewProps {
   measureActive: boolean;
   measureMode: MeasureMode;
   measurePoints: MeasurePoint[];
-  onPick(lat: number, lon: number): void;
+  /** Temporary spot under the last map click, with its live data. */
+  spot: SpotReport | null;
+  onPick(lat: number, lon: number, zoom: number): void;
+  onSpotUse(lat: number, lon: number): void;
+  onSpotClose(): void;
   onSummitPick(summit: Summit): void;
   onCityPick(city: City): void;
   onMeasurePoint(lat: number, lon: number): void;
@@ -306,7 +312,10 @@ export function MapView({
   measureActive,
   measureMode,
   measurePoints,
+  spot,
   onPick,
+  onSpotUse,
+  onSpotClose,
   onSummitPick,
   onCityPick,
   onMeasurePoint,
@@ -322,6 +331,20 @@ export function MapView({
   const compareMapRef = useRef<MapLibreMap | null>(null);
   const pinRef = useRef<Marker | null>(null);
   const comparePinRef = useRef<Marker | null>(null);
+  const spotPopupRef = useRef<Popup | null>(null);
+  const spotPinMarkerRef = useRef<Marker | null>(null);
+  // One element holds the React popup card and is moved with the temporary spot marker.
+  const [spotHost] = useState<HTMLDivElement>(() => {
+    const el = document.createElement('div');
+    el.className = 'spot-popup-anchor';
+    if (typeof window !== 'undefined') {
+      // Do not start a map drag or zoom when the pointer is on the popup card.
+      const stop = (event: Event) => event.stopPropagation();
+      el.addEventListener('pointerdown', stop);
+      el.addEventListener('wheel', stop, { passive: true });
+    }
+    return el;
+  });
   const summitMarkersRef = useRef<Marker[]>([]);
   const compareSummitMarkersRef = useRef<Marker[]>([]);
   const cityMarkersRef = useRef<Marker[]>([]);
@@ -973,7 +996,10 @@ export function MapView({
         current.onMeasurePoint(event.lngLat.lat, event.lngLat.lng);
         return;
       }
-      current.onPick(event.lngLat.lat, event.lngLat.lng);
+      // Clicks on the temporary spot popup must not drop a new pin.
+      const target = event.originalEvent.target;
+      if (target instanceof Element && target.closest('.spot-popup-anchor')) return;
+      current.onPick(event.lngLat.lat, event.lngLat.lng, map.getZoom());
     });
     map.on('move', () => {
       syncCompareFromMain();
@@ -1011,6 +1037,10 @@ export function MapView({
       destroyCompare();
       clearMarkers(summitMarkersRef);
       clearMarkers(cityMarkersRef);
+      spotPopupRef.current?.remove();
+      spotPinMarkerRef.current?.remove();
+      spotPopupRef.current = null;
+      spotPinMarkerRef.current = null;
       for (const entry of overlayCacheRef.current.values()) URL.revokeObjectURL(entry.url);
       overlayCacheRef.current.clear();
       container.classList.remove('is-measuring');
@@ -1182,6 +1212,51 @@ export function MapView({
     comparePinRef.current?.setLngLat([place.lon, place.lat]);
   }, [place.lat, place.lon]);
 
+  // Temporary spot pin and info popup for a map click. The Popup keeps the card on its spot
+  // while the map moves, and picks the side with room so it stays inside the view.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (!spot) {
+      spotPopupRef.current?.remove();
+      spotPinMarkerRef.current?.remove();
+      return;
+    }
+    if (!spotPinMarkerRef.current) {
+      const el = document.createElement('div');
+      el.className = 'map-spot';
+      el.setAttribute('aria-hidden', 'true');
+      const ring = document.createElement('span');
+      ring.className = 'map-spot__ring';
+      const dot = document.createElement('span');
+      dot.className = 'map-spot__dot';
+      ring.appendChild(dot);
+      el.appendChild(ring);
+      spotPinMarkerRef.current = new Marker({ element: el, anchor: 'center' });
+    }
+    if (!spotPopupRef.current) {
+      spotPopupRef.current = new Popup({
+        closeButton: false,
+        closeOnClick: false,
+        focusAfterOpen: false,
+        offset: 17,
+        maxWidth: 'none',
+        className: 'spot-popup',
+      });
+    }
+    spotPinMarkerRef.current.setLngLat([spot.lon, spot.lat]).addTo(map);
+    spotPopupRef.current.setLngLat([spot.lon, spot.lat]).setDOMContent(spotHost).addTo(map);
+    // Only the spot position moves the popup; live report updates render through the portal.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spot?.lat, spot?.lon]);
+
+  // The card grows when height, place and monument text arrive. Ask the popup to check its
+  // anchor again, so it flips to the side with room instead of leaving the view.
+  useEffect(() => {
+    if (!spot) return;
+    spotPopupRef.current?.setOffset(17);
+  }, [spot]);
+
   const updateSplit = (value: number) => {
     const next = Math.min(0.9, Math.max(0.1, value));
     setSplit(next);
@@ -1224,12 +1299,13 @@ export function MapView({
   const clipPercent = `${((1 - split) * 100).toFixed(2)}%`;
 
   return (
+    <>
     <div className={`map-view ${measureActive ? 'is-measuring' : ''} ${compare ? 'is-comparing' : ''}`}>
       <div
         ref={containerRef}
         className="map-view__canvas"
         role="application"
-        aria-label={`Map of Bavaria with a pin at ${place.name}. Drag to move, scroll or pinch to zoom, and click the map to read a height.`}
+        aria-label={`Map of Bavaria with a pin at ${place.name}. Drag to move, scroll or pinch to zoom, and click the map to read the height and site data of a spot.`}
       />
       <div
         ref={compareContainerRef}
@@ -1286,5 +1362,16 @@ export function MapView({
         </div>
       )}
     </div>
+    {spot &&
+      createPortal(
+        <SpotCard
+          report={spot}
+          variant="pin"
+          onClose={onSpotClose}
+          onUse={() => onSpotUse(spot.lat, spot.lon)}
+        />,
+        spotHost,
+      )}
+    </>
   );
 }

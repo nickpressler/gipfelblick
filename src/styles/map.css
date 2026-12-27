@@ -104,6 +104,84 @@
   }
 }
 
+/* Temporary spot pin and its info popup (from a map click) */
+.map-spot {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.map-spot__ring {
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(231, 133, 82, 0.26);
+  border: 2px solid rgba(255, 253, 248, 0.95);
+  box-shadow: 0 3px 10px rgba(4, 18, 14, 0.45), 0 0 0 2px rgba(18, 39, 31, 0.22);
+}
+
+.map-spot__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--clay);
+  border: 2px solid var(--ink);
+  box-shadow: 0 0 0 1.5px #fffdf8;
+}
+
+.spot-popup-anchor {
+  width: max-content;
+  pointer-events: auto;
+}
+
+/* The MapLibre popup only positions the card; the card brings its own look. */
+.spot-popup .maplibregl-popup-content {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  pointer-events: auto;
+}
+
+.spot-popup .maplibregl-popup-tip {
+  width: 0;
+  height: 0;
+  border-style: solid;
+}
+
+/* anchor-top: the card hangs below the point, so its tip points up */
+.spot-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip {
+  border-width: 0 7px 7px 7px;
+  border-color: transparent transparent rgba(250, 247, 240, 0.985) transparent;
+}
+
+/* anchor-bottom: the card sits above the point, so its tip points down */
+.spot-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip {
+  border-width: 7px 7px 0 7px;
+  border-color: rgba(250, 247, 240, 0.985) transparent transparent transparent;
+}
+
+.spot-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip {
+  border-width: 7px 7px 7px 0;
+  border-color: transparent rgba(250, 247, 240, 0.985) transparent transparent;
+}
+
+.spot-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip {
+  border-width: 7px 0 7px 7px;
+  border-color: transparent transparent transparent rgba(250, 247, 240, 0.985);
+}
+
+.spot-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip,
+.spot-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip,
+.spot-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip,
+.spot-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip {
+  display: none;
+}
+
 /* Summit markers (hiking mode) */
 .summit-marker {
   display: flex;
@@ -280,6 +358,57 @@
 .seg-pill button:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
+}
+
+/* Centre target switch: sits next to Map | 3D on desktop, top-left on mobile */
+.target-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 42px;
+  padding: 0 13px 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  background: rgba(247, 243, 234, 0.94);
+  color: #465c51;
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  font-size: 11.8px;
+  font-weight: 660;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.target-pill:hover {
+  color: var(--ink);
+  background: rgba(252, 249, 242, 0.98);
+}
+
+.target-pill.is-on {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--cream);
+  box-shadow: 0 6px 16px rgba(9, 28, 22, 0.28);
+}
+
+.target-pill.is-on svg {
+  color: var(--lime);
+}
+
+.target-pill:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.target-pill--mobile {
+  position: absolute;
+  top: calc(62px + var(--safe-top));
+  left: 12px;
+  z-index: 8;
+  height: 36px;
+  padding: 0 11px 0 9px;
+  font-size: 11.4px;
 }
 
 .mode-switch button.is-selected {

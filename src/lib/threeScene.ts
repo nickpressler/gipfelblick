@@ -38,6 +38,8 @@ export interface TerrainSceneCallbacks {
   onAzimuth: (angleDeg: number) => void;
   /** A click on the ground: move the rendered area to this spot. */
   onRecenter?: (info: { lat: number; lon: number; height: number }) => void;
+  /** Ground point under the centre of the view (for the centre target), or null when none. */
+  onCenterSpot?: (info: { lat: number; lon: number; height: number } | null) => void;
 }
 
 type FitMode = 'initial' | 'preserve' | 'keep' | 'reset';
@@ -146,6 +148,10 @@ export class TerrainScene {
   private probeMarker: THREE.Group;
   private probeData: ProbeState | null = null;
   private probeLabelEl: HTMLElement | null = null;
+  private centerProbeEnabled = false;
+  private centerProbeAt = 0;
+  private centerProbeArmed = false;
+  private lastCenterProbe: { lat: number; lon: number; height: number } | null = null;
 
   private width = 1;
   private height = 1;
@@ -310,6 +316,8 @@ export class TerrainScene {
     this.cancelHold();
 
     this.clearProbeInternal();
+    this.lastCenterProbe = null;
+    this.centerProbeArmed = this.centerProbeEnabled;
     this.clearMeshes();
     if (quietRefine) {
       for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
@@ -459,6 +467,22 @@ export class TerrainScene {
 
   clearProbe(): void {
     this.clearProbeInternal();
+  }
+
+  /** Place the probe card again after its content changed height. */
+  refreshProbeLabel(): void {
+    this.updateProbeLabelPosition();
+    this.dirty = true;
+  }
+
+  /** Show or hide live data for the ground under the centre of the view. */
+  setCenterProbeEnabled(enabled: boolean): void {
+    if (this.centerProbeEnabled === enabled) return;
+    this.centerProbeEnabled = enabled;
+    this.lastCenterProbe = null;
+    this.centerProbeArmed = enabled;
+    if (!enabled) this.callbacks.onCenterSpot?.(null);
+    this.dirty = true;
   }
 
   resetView(animated = true): void {
@@ -1280,13 +1304,66 @@ export class TerrainScene {
     }
     const px = (v.x * 0.5 + 0.5) * this.width;
     const py = (-v.y * 0.5 + 0.5) * this.height;
-    const mx = Math.min(112, this.width * 0.31);
-    const x = clamp(px, mx, Math.max(mx, this.width - mx));
-    const y = clamp(py - 8, 76, Math.max(76, this.height - 12));
+    // Use the real card size, so taller cards with monument text stay inside the view.
+    const narrow = this.width <= 560;
+    const w = el.offsetWidth || 200;
+    const h = el.offsetHeight || 90;
+    const halfW = w / 2;
+    const minX = Math.min(halfW + 8, this.width / 2);
+    const maxX = Math.max(this.width / 2, this.width - halfW - 8);
+    const x = clamp(px, minX, maxX);
+    const topPad = narrow ? 102 : 76;
+    const bottomPad = narrow ? 38 : 12;
+    const maxY = Math.max(topPad + 40, this.height - bottomPad);
+    const minY = Math.min(topPad + h, maxY);
+    const y = clamp(py - 8, minY, maxY);
     el.style.left = `${x.toFixed(1)}px`;
     el.style.top = `${y.toFixed(1)}px`;
     el.style.opacity = '1';
     el.style.visibility = 'visible';
+  }
+
+  /** ——— Centre target ——— */
+  private updateCenterProbe(time: number, force: boolean): void {
+    if (!this.centerProbeEnabled) return;
+    if (!force && time - this.centerProbeAt < 130) return;
+    this.centerProbeAt = time;
+    if (!this.payload || !this.topMesh || this.rise || this.cameraFly) return;
+    this.raycaster.setFromCamera(this.ndc.set(0, 0), this.camera);
+    const hits = this.raycaster.intersectObject(this.topMesh, false);
+    if (hits.length === 0) {
+      if (this.lastCenterProbe) {
+        this.lastCenterProbe = null;
+        this.callbacks.onCenterSpot?.(null);
+      }
+      return;
+    }
+    const hit = hits[0].point;
+    const x = clamp(hit.x, -HALF, HALF);
+    const z = clamp(hit.z, -HALF, HALF);
+    if (!this.sampleValidityAtWorld(x, z)) {
+      if (this.lastCenterProbe) {
+        this.lastCenterProbe = null;
+        this.callbacks.onCenterSpot?.(null);
+      }
+      return;
+    }
+    const d = this.payload.heights;
+    const sample = this.sampleHeightAtWorld(x, z);
+    const easting = d.bounds.minE + ((x + HALF) / WORLD) * d.bounds.areaMeters;
+    const northing = d.bounds.maxN - ((z + HALF) / WORLD) * d.bounds.areaMeters;
+    const ll = utm32ToLonLat(easting, northing);
+    const last = this.lastCenterProbe;
+    if (
+      last &&
+      Math.abs(last.lat - ll.lat) * 111320 < 0.6 &&
+      Math.abs(last.lon - ll.lon) * 111320 * Math.cos((ll.lat * Math.PI) / 180) < 0.6 &&
+      Math.abs(last.height - sample.meters) < 0.3
+    ) {
+      return;
+    }
+    this.lastCenterProbe = { height: sample.meters, lat: ll.lat, lon: ll.lon };
+    this.callbacks.onCenterSpot?.(this.lastCenterProbe);
   }
 
   private updateCompass(): void {
@@ -1476,6 +1553,14 @@ export class TerrainScene {
       if (changed) needs = true;
       if (this.payload && this.keepCameraClear()) needs = true;
       if (this.spin && this.payload) needs = true;
+    }
+
+    if (needs) {
+      if (this.centerProbeEnabled) this.centerProbeArmed = true;
+      this.updateCenterProbe(time, false);
+    } else if (this.centerProbeArmed) {
+      this.centerProbeArmed = false;
+      this.updateCenterProbe(time, true);
     }
 
     if (!needs) return;
