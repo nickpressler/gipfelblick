@@ -18,6 +18,9 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 - **Height colours**: one colour ramp with contour lines and height labels, as a layer you can
   turn on or off over any surface on the 2D map, and on the 3D land (there the LiDAR hillshade
   adds depth; turn the colours off to pick another 3D surface)
+- **Monuments**: one toggle shows official Bodendenkmäler (known archaeological sites, from the
+  BLfD) and Naturdenkmäler (natural monuments, from the LfU) over every 2D map type, in Compare
+  and on the 3D land, also over height colours. The toggle is saved with your view settings.
 - **Measure tool**: a spot height, distance with climb, descent and height profile, or area and
   edge length
 - **Projects and artifacts**: save a location, a measurement or a map comparison as an artifact
@@ -46,7 +49,13 @@ The static site goes to `dist/`.
 ## How loading works
 
 - The 2D map streams WMS tiles (EPSG:3857, 512 px) for the surface you pick and keeps them in the
-  service worker cache, so panning back is instant.
+  service worker cache, so panning back is instant. When **Monuments** is on, transparent 512 px
+  WMS tiles from the BLfD and LfU services sit above the base surface and above the height
+  colours, on both sides of Compare.
+- On the 3D land, the monument layer is one transparent image of the current area, drawn on its
+  own layer above the land. It works over every surface and over height colours, and switching
+  the layer on or off does not reload the land or its textures. The monument layer is not part
+  of a downloaded area and needs a connection.
 - Height colours on the 2D map fetch a 97 × 97 height grid for the visible area (19 helper
   requests, about 2 s in one round) and draw the coloured relief locally, with the official LiDAR
   hillshade showing through for fine detail. Finished overlays are cached as images per area, so
@@ -115,6 +124,9 @@ helper there).
 - Bavarian Surveying Administration (LDBV), CC BY 4.0, data changed
 - Height API: DGM1, 1 m grid
 - Maps: DOP20 aerial photos, relief, historical maps (Positionsblätter and Uraufnahme)
+- Monuments: Bodendenkmäler from the Bayerisches Landesamt für Denkmalpflege (BLfD), CC BY-ND 4.0,
+  shown unchanged from the public Denkmal-Daten WMS; Naturdenkmäler from the Bayerisches
+  Landesamt für Umwelt (LfU), CC BY 4.0, from the public Schutzgebiete WMS
 - Search: OpenStreetMap via Photon
 - Summits: named peaks with elevation from OpenStreetMap (ODbL), stored in `public/data/summits.json`
 - City names, coordinates and population: OpenStreetMap (ODbL), stored in `src/data/cities.ts`

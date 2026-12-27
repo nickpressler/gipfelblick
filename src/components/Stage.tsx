@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   Info,
+  Landmark,
   LoaderCircle,
   Map as MapIcon,
   Mountain,
@@ -36,6 +37,7 @@ import {
   AREA_LABEL,
   COLORS_META,
   EXAGGERATION,
+  MONUMENTS_META,
   STYLE_META,
 } from '../types';
 import type { City } from '../data/cities';
@@ -65,6 +67,8 @@ interface StageProps {
   errorMessage: string | null;
   style: SurfaceStyle;
   colors: boolean;
+  monuments: boolean;
+  monumentOverlay: HTMLCanvasElement | null;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
@@ -92,6 +96,7 @@ interface StageProps {
   measureProfileLoading: boolean;
   onStyle(style: SurfaceStyle): void;
   onColors(colors: boolean): void;
+  onMonuments(monuments: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -140,6 +145,8 @@ export function Stage({
   errorMessage,
   style,
   colors,
+  monuments,
+  monumentOverlay,
   area,
   exag,
   spin,
@@ -167,6 +174,7 @@ export function Stage({
   measureProfileLoading,
   onStyle,
   onColors,
+  onMonuments,
   onArea,
   onExag,
   onSpin,
@@ -334,6 +342,7 @@ export function Stage({
           place={place}
           style={style}
           colors={colors}
+          monuments={monuments}
           compare={compare}
           downloadKey={downloadKey}
           initialView={initialView}
@@ -359,6 +368,8 @@ export function Stage({
             terrain={terrain}
             style={effective3d}
             textureRev={textureRev}
+            monuments={monuments}
+            monumentOverlay={monumentOverlay}
             exaggeration={EXAGGERATION[exag]}
             spin={spin}
             reserveRightPx={!isMobileUi && fullDock ? 264 : 0}
@@ -572,6 +583,17 @@ export function Stage({
             );
           })}
           {colorsButton('')}
+          <button
+            type="button"
+            className={`quick-style__btn ${monuments ? 'is-selected' : ''}`}
+            aria-pressed={monuments}
+            aria-label={MONUMENTS_META.label}
+            title={`${MONUMENTS_META.label} — ${MONUMENTS_META.blurb}`}
+            onClick={() => onMonuments(!monuments)}
+          >
+            <Landmark size={17} aria-hidden="true" />
+            <span>Monum.</span>
+          </button>
           <span className="quick-style__sep" aria-hidden="true" />
           <button
             type="button"
@@ -593,6 +615,7 @@ export function Stage({
           <ViewSettings
             style={style}
             colors={colors}
+            monuments={monuments}
             area={area}
             exag={exag}
             spin={spin}
@@ -601,6 +624,7 @@ export function Stage({
             areaDownloading={areaDownloading}
             onStyle={onStyle}
             onColors={onColors}
+            onMonuments={onMonuments}
             onArea={onArea}
             onExag={onExag}
             onSpin={onSpin}
@@ -659,6 +683,9 @@ export function Stage({
               )}
               <div className="stage-credit">
                 © Bayerische Vermessungsverwaltung · CC BY 4.0 · Data changed · Summits © OpenStreetMap
+                {monuments
+                  ? ' · Bodendenkmäler © BLfD (CC BY-ND 4.0) · Naturdenkmäler © LfU Bayern (CC BY 4.0)'
+                  : ''}
               </div>
             </div>
           )}

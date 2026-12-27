@@ -23,6 +23,9 @@ interface TerrainCanvasProps {
   style: TerrainSurface;
   /** Bumped when a surface texture was added to the loaded terrain. */
   textureRev: number;
+  /** Official Bodendenkmäler and Naturdenkmäler overlay for the 3D land. */
+  monuments: boolean;
+  monumentOverlay: HTMLCanvasElement | null;
   exaggeration: number;
   spin: boolean;
   reserveRightPx: number;
@@ -44,6 +47,8 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     terrain,
     style,
     textureRev,
+    monuments,
+    monumentOverlay,
     exaggeration,
     spin,
     reserveRightPx,
@@ -88,8 +93,17 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     onRequestReset,
   };
 
-  const initialRef = useRef({ terrain, style, exaggeration, spin, reserveRightPx, probeLabelRef });
-  initialRef.current = { terrain, style, exaggeration, spin, reserveRightPx, probeLabelRef };
+  const initialRef = useRef({
+    terrain,
+    style,
+    monuments,
+    monumentOverlay,
+    exaggeration,
+    spin,
+    reserveRightPx,
+    probeLabelRef,
+  });
+  initialRef.current = { terrain, style, monuments, monumentOverlay, exaggeration, spin, reserveRightPx, probeLabelRef };
 
   useImperativeHandle(
     ref,
@@ -121,6 +135,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
       scene.setReserveRight(initial.reserveRightPx);
       scene.setSpin(initial.spin);
       scene.setProbeLabelElement(initial.probeLabelRef.current);
+      scene.setMonumentOverlay(initial.monumentOverlay, initial.monuments);
       if (initial.terrain) scene.setTerrain(initial.terrain);
     } catch (err) {
       console.error('3D view failed to start', err);
@@ -149,6 +164,10 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   useEffect(() => {
     sceneRef.current?.setStyle(style);
   }, [style]);
+
+  useEffect(() => {
+    sceneRef.current?.setMonumentOverlay(monumentOverlay, monuments);
+  }, [monumentOverlay, monuments]);
 
   useEffect(() => {
     sceneRef.current?.setExaggeration(exaggeration);

@@ -141,6 +141,15 @@ export default defineConfig({
               cacheableResponse: { statuses: [0, 200] },
             },
           },
+          {
+            urlPattern: /^https:\/\/www\.lfu\.bayern\.de\/gdi\/wms\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'bavaria-nature-wms',
+              expiration: { maxEntries: 160, maxAgeSeconds: 60 * 60 * 24 * 14 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
       },
       devOptions: { enabled: false },

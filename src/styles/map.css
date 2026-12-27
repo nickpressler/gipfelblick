@@ -416,6 +416,14 @@
   height: 42px;
 }
 
+.stage--map:not(.stage--mobile) .stage-bottom__map {
+  max-width: calc(100% - 230px);
+}
+
+.stage--map:not(.stage--mobile):not(.stage--compact) .stage-bottom__map {
+  max-width: calc(100% - 300px);
+}
+
 .stage-credit {
   display: inline-block;
   padding: 3px 9px;
@@ -425,7 +433,8 @@
   font-size: 9.8px;
   font-weight: 560;
   letter-spacing: 0.005em;
-  white-space: nowrap;
+  line-height: 1.35;
+  white-space: normal;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   max-width: 100%;
@@ -737,6 +746,52 @@
 .color-toggle:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
+}
+
+/* ——— Monument layer switch (Bodendenkmäler & Naturdenkmäler) ——— */
+
+.monument-toggle .color-toggle__icon {
+  background: linear-gradient(135deg, #7a2121 0%, #e45d56 48%, #f4dd2c 48%, #fbf178 100%);
+  color: #1b1a0c;
+}
+
+.monument-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 4px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: #5f7167;
+}
+
+.monument-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.monument-key__swatch {
+  flex: none;
+  display: inline-block;
+}
+
+.monument-key__swatch--boden {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: rgba(255, 104, 97, 0.8);
+  border: 1.5px solid #8a3bf0;
+}
+
+.monument-key__swatch--natur {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-bottom: 9px solid #f4dc2d;
+  filter: drop-shadow(0 0 0.6px #1a1a12);
 }
 
 .surface-btn:disabled,
@@ -1368,6 +1423,17 @@
 
 .stage--mobile .compare-fab {
   display: none;
+}
+
+/* Wide desktop: the tall view dock owns the right edge, so the pills sit to its left. */
+@media (min-width: 1220px) {
+  .compare-fab {
+    right: 392px;
+  }
+
+  .measure-fab {
+    right: 288px;
+  }
 }
 
 .compare-bar {

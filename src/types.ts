@@ -84,6 +84,12 @@ export const COLORS_META = {
   blurb: 'Colour scale and contour lines over any map',
 };
 
+export const MONUMENTS_META = {
+  label: 'Bodendenkmäler & Naturdenkmäler',
+  short: 'Monuments',
+  blurb: 'Official archaeological sites and natural monuments over every map',
+};
+
 export interface UTM {
   e: number;
   n: number;

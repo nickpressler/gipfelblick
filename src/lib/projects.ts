@@ -20,6 +20,8 @@ export interface SavedViewState {
   place: Place;
   style: SurfaceStyle;
   colors: boolean;
+  /** True when the monument layer (Bodendenkmäler and Naturdenkmäler) is on. */
+  monuments?: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   view3d: boolean;
@@ -150,6 +152,7 @@ function parseView(raw: unknown): SavedViewState | null {
     exag: v.exag,
     view3d: v.view3d,
   };
+  if (typeof v.monuments === 'boolean') view.monuments = v.monuments;
   const viewport = parseViewport(v.viewport);
   if (viewport) view.viewport = viewport;
   const compare = parseCompare(v.compare);
@@ -338,12 +341,13 @@ export function measureSummary(measure: MeasureGeometry): string {
 
 /** One short line about a saved view: 2D or 3D, surface and colours. */
 export function viewSummary(view: SavedViewState): string {
+  const monuments = view.monuments ? ' + monuments' : '';
   if (view.compare) {
-    return `Compare ${STYLE_META[view.compare.left].short} / ${STYLE_META[view.compare.right].short}`;
+    return `Compare ${STYLE_META[view.compare.left].short} / ${STYLE_META[view.compare.right].short}${monuments}`;
   }
   const where = view.view3d ? '3D land' : '2D map';
   const surface = STYLE_META[view.style].label;
-  return `${where} · ${surface}${view.colors ? ' + height colours' : ''}`;
+  return `${where} · ${surface}${view.colors ? ' + height colours' : ''}${monuments}`;
 }
 
 /** Second line of a saved artifact: what it is, and the place it sits in. */

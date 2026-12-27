@@ -328,12 +328,12 @@
 
 .view-dock {
   position: absolute;
-  top: 50%;
+  top: 80px;
   right: 24px;
   z-index: 8;
   width: 250px;
-  max-height: calc(100% - 168px);
-  transform: translateY(-42%);
+  max-height: calc(100% - 96px);
+  transform: none;
   padding: 14px 12px 12px;
   border-radius: 22px;
   background: rgba(247, 243, 234, 0.95);

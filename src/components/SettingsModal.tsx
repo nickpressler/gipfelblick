@@ -7,6 +7,7 @@ interface SettingsModalProps {
   onClose(): void;
   style: SurfaceStyle;
   colors: boolean;
+  monuments: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
@@ -15,6 +16,7 @@ interface SettingsModalProps {
   areaDownloading: boolean;
   onStyle(style: SurfaceStyle): void;
   onColors(colors: boolean): void;
+  onMonuments(monuments: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -27,6 +29,7 @@ export function SettingsModal({
   onClose,
   style,
   colors,
+  monuments,
   area,
   exag,
   spin,
@@ -35,6 +38,7 @@ export function SettingsModal({
   areaDownloading,
   onStyle,
   onColors,
+  onMonuments,
   onArea,
   onExag,
   onSpin,
@@ -49,12 +53,14 @@ export function SettingsModal({
         <h2 className="modal-title modal-title--small">View settings</h2>
         <p className="modal-lede modal-lede--small">
           Choose what the land looks like. Turn the height colours on or off over any surface on the
-          map, and on the 3D land. When 3D is on, you can also set how much of it you see and how
-          strongly its heights stand out. Download the area to keep it on this device.
+          map, and on the 3D land. Turn Monuments on to see official Bodendenkmäler and
+          Naturdenkmäler over every map. When 3D is on, you can also set how much of it you see and
+          how strongly its heights stand out. Download the area to keep it on this device.
         </p>
         <ViewSettings
           style={style}
           colors={colors}
+          monuments={monuments}
           area={area}
           exag={exag}
           spin={spin}
@@ -63,6 +69,7 @@ export function SettingsModal({
           areaDownloading={areaDownloading}
           onStyle={onStyle}
           onColors={onColors}
+          onMonuments={onMonuments}
           onArea={onArea}
           onExag={onExag}
           onSpin={onSpin}

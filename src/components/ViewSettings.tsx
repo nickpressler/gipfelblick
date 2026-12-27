@@ -2,6 +2,7 @@ import {
   Check,
   Download,
   Image as ImageIcon,
+  Landmark,
   LoaderCircle,
   Palette,
   Pause,
@@ -17,6 +18,7 @@ import {
   COLORS_META,
   EXAGGERATION,
   EXAG_SHORT,
+  MONUMENTS_META,
   STYLE_META,
 } from '../types';
 
@@ -27,6 +29,7 @@ const EXAGS: ExagPreset[] = ['natural', 'clear', 'bold'];
 interface ViewSettingsProps {
   style: SurfaceStyle;
   colors: boolean;
+  monuments: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   spin: boolean;
@@ -36,6 +39,7 @@ interface ViewSettingsProps {
   areaDownloading?: boolean;
   onStyle(style: SurfaceStyle): void;
   onColors(colors: boolean): void;
+  onMonuments(monuments: boolean): void;
   onArea(area: AreaPreset): void;
   onExag(exag: ExagPreset): void;
   onSpin(spin: boolean): void;
@@ -52,6 +56,7 @@ export function StyleGlyph({ style, size = 18 }: { style: SurfaceStyle; size?: n
 export function ViewSettings({
   style,
   colors,
+  monuments,
   area,
   exag,
   spin,
@@ -60,6 +65,7 @@ export function ViewSettings({
   areaDownloading = false,
   onStyle,
   onColors,
+  onMonuments,
   onArea,
   onExag,
   onSpin,
@@ -133,6 +139,45 @@ export function ViewSettings({
           The same colours everywhere. On the 2D map they work over any surface; in 3D they use the
           LiDAR hillshade underneath. While you compare two maps, the colours are off.
         </p>
+      </section>
+
+      <section className="vs-section" aria-label="Monuments">
+        <h3 className="vs-label">Monuments</h3>
+        <button
+          type="button"
+          className={`color-toggle monument-toggle ${monuments ? 'is-on' : ''}`}
+          role="switch"
+          aria-checked={monuments}
+          title={`${MONUMENTS_META.label} — ${MONUMENTS_META.blurb}`}
+          onClick={() => onMonuments(!monuments)}
+        >
+          <span className="color-toggle__icon">
+            <Landmark size={18} aria-hidden="true" />
+          </span>
+          <span className="color-toggle__text">
+            <strong>{MONUMENTS_META.label}</strong>
+            <small>
+              {monuments ? 'On — official sites over every map' : 'Off — show maps without monument sites'}
+            </small>
+          </span>
+          <span className="color-toggle__switch" aria-hidden="true">
+            <span />
+          </span>
+        </button>
+        <p className="vs-note">
+          Shows official archaeological sites (Bodendenkmäler) and natural monuments (Naturdenkmäler)
+          on every map: 2D, Compare and 3D, over any surface and Height colours.
+        </p>
+        <div className="monument-key" aria-label="Monument symbols">
+          <span>
+            <i className="monument-key__swatch monument-key__swatch--boden" aria-hidden="true" />
+            Bodendenkmal: red area
+          </span>
+          <span>
+            <i className="monument-key__swatch monument-key__swatch--natur" aria-hidden="true" />
+            Naturdenkmal: yellow mark
+          </span>
+        </div>
       </section>
 
       {onDownloadArea && (

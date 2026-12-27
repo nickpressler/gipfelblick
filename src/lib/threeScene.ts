@@ -118,11 +118,16 @@ export class TerrainScene {
   private plinthMesh: THREE.Mesh;
   private topMesh: THREE.Mesh | null = null;
   private wallsMesh: THREE.Mesh | null = null;
+  private monumentMesh: THREE.Mesh | null = null;
   private topGeometry: THREE.BufferGeometry | null = null;
   private wallGeometry: THREE.BufferGeometry | null = null;
 
   private materialAerial: THREE.MeshBasicMaterial;
   private materialShaded: THREE.MeshStandardMaterial;
+  private monumentMaterial: THREE.MeshBasicMaterial;
+  private monumentTexture: THREE.CanvasTexture | null = null;
+  private monumentCanvas: HTMLCanvasElement | null = null;
+  private monumentsVisible = false;
   private wallMaterial: THREE.MeshStandardMaterial;
   private plinthMaterial: THREE.MeshStandardMaterial;
   private shadowMaterial: THREE.ShadowMaterial;
@@ -231,6 +236,16 @@ export class TerrainScene {
       color: 0xffffff,
       roughness: 0.96,
       metalness: 0,
+    });
+    // A transparent layer that follows the land surface: official monument overlays sit just
+    // above the base texture and the sharp tiles, without changing either of them.
+    this.monumentMaterial = new THREE.MeshBasicMaterial({
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -6,
+      polygonOffsetUnits: -6,
     });
     this.wallMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
@@ -364,6 +379,22 @@ export class TerrainScene {
     this.syncDetail();
   }
 
+  /** Show or hide the monument overlay, and use a new overlay image when the area changed. */
+  setMonumentOverlay(canvas: HTMLCanvasElement | null, visible: boolean): void {
+    this.monumentsVisible = visible;
+    if (canvas !== this.monumentCanvas) {
+      this.monumentCanvas = canvas;
+      this.monumentTexture?.dispose();
+      this.monumentTexture = canvas ? this.createTexture(canvas) : null;
+      this.monumentMaterial.map = this.monumentTexture;
+      this.monumentMaterial.needsUpdate = true;
+    }
+    if (this.monumentMesh) {
+      this.monumentMesh.visible = visible && !!this.monumentTexture;
+    }
+    this.dirty = true;
+  }
+
   /** Pick up textures that were built after the terrain loaded (lazy surface loading). */
   syncTextures(): void {
     const payload = this.payload;
@@ -477,6 +508,9 @@ export class TerrainScene {
     this.clearMeshes();
     this.clearDetails();
     this.disposeTextures();
+    this.monumentTexture?.dispose();
+    this.monumentTexture = null;
+    this.monumentCanvas = null;
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -486,6 +520,7 @@ export class TerrainScene {
     });
     this.materialAerial.dispose();
     this.materialShaded.dispose();
+    this.monumentMaterial.dispose();
     this.hemiLight.dispose();
     this.dirLight.dispose();
     this.renderer.dispose();
@@ -522,6 +557,10 @@ export class TerrainScene {
   }
 
   private clearMeshes(): void {
+    if (this.monumentMesh) {
+      this.modelGroup.remove(this.monumentMesh);
+      this.monumentMesh = null;
+    }
     if (this.topMesh) {
       this.modelGroup.remove(this.topMesh);
       this.topMesh = null;
@@ -807,6 +846,14 @@ export class TerrainScene {
     this.wallsMesh.receiveShadow = true;
     this.wallsMesh.frustumCulled = false;
     this.modelGroup.add(this.wallsMesh);
+
+    // The monument layer shares the land geometry and texture coordinates, so it follows every
+    // hill, valley and exaggeration change exactly.
+    this.monumentMesh = new THREE.Mesh(geo, this.monumentMaterial);
+    this.monumentMesh.frustumCulled = false;
+    this.monumentMesh.renderOrder = 3;
+    this.monumentMesh.visible = this.monumentsVisible && !!this.monumentTexture;
+    this.modelGroup.add(this.monumentMesh);
   }
 
   private applyMaterial(): void {

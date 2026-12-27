@@ -19,9 +19,11 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
         <p className="modal-eyebrow">Data &amp; sources</p>
         <h2 className="modal-title">Official data, openly shared.</h2>
         <p className="modal-lede">
-          Every height, photo and old map in Gipfelblick comes live from the{' '}
-          <strong>Bayerische Vermessungsverwaltung</strong> (Bavarian Surveying Administration).
-          Summit names and heights come from OpenStreetMap. No account, key or payment is needed.
+          Every height, photo, old map and monument overlay in Gipfelblick comes live from official
+          Bavarian open data: the <strong>Bayerische Vermessungsverwaltung</strong>, the{' '}
+          <strong>Bayerisches Landesamt für Denkmalpflege</strong> and the{' '}
+          <strong>Bayerisches Landesamt für Umwelt</strong>. Summit names and heights come from
+          OpenStreetMap. No account, key or payment is needed.
         </p>
 
         <div className="source-list">
@@ -89,6 +91,46 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
           </section>
 
           <section className="source-row">
+            <span className="source-tag">Monuments</span>
+            <div>
+              <h3>Bodendenkmäler · BLfD</h3>
+              <p>
+                Known archaeological sites in the Bavarian Denkmalliste, from the public{' '}
+                <strong>Denkmal-Daten</strong> web map service of the Bayerisches Landesamt für
+                Denkmalpflege (layer <em>bodendenkmalO</em>). When <strong>Monuments</strong> is on,
+                they show as red areas with a coloured outline over every 2D map, in Compare and on
+                the 3D land. The map shows known sites only; a monument can exist without being
+                mapped, and the map is not a substitute for official advice.
+              </p>
+              <a {...linkProps('https://denkmal.bayern.de/')}>
+                Bayerischer Denkmal-Atlas <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+
+          <section className="source-row">
+            <span className="source-tag">Monuments</span>
+            <div>
+              <h3>Naturdenkmäler · LfU Bayern</h3>
+              <p>
+                Protected natural monuments such as old trees, rock groups, springs and waterfalls,
+                from the public <strong>Schutzgebiete des Naturschutzes</strong> web map service of
+                the Bayerisches Landesamt für Umwelt (layers <em>naturdenkmal_flaechig</em> and{' '}
+                <em>naturdenkmal_punktfoermig</em>). When <strong>Monuments</strong> is on, they
+                show as yellow areas and triangles over every 2D map, in Compare and on the 3D land.
+                The data is updated twice a year.
+              </p>
+              <a
+                {...linkProps(
+                  'https://www.lfu.bayern.de/natur/schutzgebiete/schutzgebietsabgrenzungen/index.htm',
+                )}
+              >
+                About the protected areas <ExternalLink size={12} aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+
+          <section className="source-row">
             <span className="source-tag">Overview map</span>
             <div>
               <h3>Webkarte Grau Bayern · WMTS</h3>
@@ -140,12 +182,23 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
             colors, height colours and contour lines are added, areas outside Bavaria are marked as
             beige paper, and heights can be stretched for visibility.
           </p>
+          <p>
+            <strong>Bodendenkmäler:</strong> © BLfD, CC BY-ND 4.0. Shown unchanged as an overlay from
+            the official web map service.
+          </p>
+          <p>
+            <strong>Naturdenkmäler:</strong> Datenquelle: Bayerisches Landesamt für Umwelt,
+            lfu.bayern.de, CC BY 4.0.
+          </p>
           <div className="license-links">
             <a {...linkProps('https://www.geodaten.bayern.de/odd/m/3/html/nutzungsbedingungen.html')}>
               Usage terms <ExternalLink size={12} aria-hidden="true" />
             </a>
             <a {...linkProps('https://creativecommons.org/licenses/by/4.0/')}>
               CC BY 4.0 <ExternalLink size={12} aria-hidden="true" />
+            </a>
+            <a {...linkProps('https://creativecommons.org/licenses/by-nd/4.0/')}>
+              CC BY-ND 4.0 <ExternalLink size={12} aria-hidden="true" />
             </a>
             <a {...linkProps('https://geodaten.bayern.de/opengeodata/')}>
               Open Data Bayern <ExternalLink size={12} aria-hidden="true" />

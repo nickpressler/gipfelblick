@@ -7,6 +7,7 @@ export interface ShareState {
   place: Place;
   style: SurfaceStyle;
   colors: boolean;
+  monuments: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   view3d: boolean;
@@ -36,7 +37,7 @@ export function parseCompareParam(raw: string | null | undefined): CompareState 
 
 /** Short link path and query that reopen the app in the given state. */
 export function buildShareUrl(state: ShareState, extras: ShareExtras = {}): string {
-  const { place, style, colors, area, exag, view3d } = state;
+  const { place, style, colors, monuments, area, exag, view3d } = state;
   const params = new URLSearchParams();
   if (PLACES_BY_ID[place.id]) {
     params.set('p', place.id);
@@ -49,6 +50,7 @@ export function buildShareUrl(state: ShareState, extras: ShareExtras = {}): stri
   }
   params.set('style', style);
   params.set('colors', colors ? '1' : '0');
+  params.set('mon', monuments ? '1' : '0');
   params.set('area', area);
   params.set('relief', exag);
 

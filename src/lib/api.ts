@@ -39,6 +39,11 @@ const HEIGHT_HELPERS = [HEIGHT_PROXY, HEIGHT_HOSTED_HELPER];
 export const WMS_DOP20 = 'https://geoservices.bayern.de/od/wms/dop/v1/dop20';
 export const WMS_RELIEF = 'https://geoservices.bayern.de/od/wms/dgm/v1/relief';
 export const WMS_HISTORIC = 'https://geoservices.bayern.de/od/wms/hist/v1/histkarten';
+// Official monument layers: Bodendenkmäler from the BLfD and Naturdenkmäler from the LfU.
+export const WMS_BODENDENKMAL = 'https://geoservices.bayern.de/od/wms/gdi/v1/denkmal';
+export const WMS_NATURDENKMAL = 'https://www.lfu.bayern.de/gdi/wms/natur/schutzgebiete';
+export const LAYER_BODENDENKMAL = 'bodendenkmalO';
+export const LAYERS_NATURDENKMAL = 'naturdenkmal_flaechig,naturdenkmal_punktfoermig';
 
 export const GRID_N = 97;
 // Measured against the official service: 500-point batches with 10 in flight return
@@ -75,6 +80,8 @@ export class DataServiceError extends Error {
 }
 
 const terrainCache = new Map<string, TerrainPayload>();
+const monumentOverlayCache = new Map<string, HTMLCanvasElement>();
+const MAX_MONUMENT_OVERLAYS = 3;
 const pointHeightCache = new Map<string, number | null>();
 // Images of downloaded areas, kept in memory so switching surfaces needs no network.
 const offlineImages = new Map<string, AreaRecord['images']>();
@@ -627,7 +634,15 @@ export async function fetchHeightGridForBounds(
   };
 }
 
-function buildWmsUrl(base: string, layer: string, bounds: GeoBounds, size = WMS_SIZE): string {
+type WmsFormat = 'jpeg' | 'png';
+
+function buildWmsUrl(
+  base: string,
+  layer: string,
+  bounds: GeoBounds,
+  size = WMS_SIZE,
+  format: WmsFormat = 'jpeg',
+): string {
   const params = new URLSearchParams({
     SERVICE: 'WMS',
     VERSION: '1.3.0',
@@ -639,9 +654,10 @@ function buildWmsUrl(base: string, layer: string, bounds: GeoBounds, size = WMS_
     WIDTH: String(size),
     HEIGHT: String(size),
     // JPEG keeps the large, high-resolution images small and fast. The area outside Bavaria
-    // is replaced with paper in terrainArt, using the official height coverage.
-    FORMAT: 'image/jpeg',
-    TRANSPARENT: 'FALSE',
+    // is replaced with paper in terrainArt, using the official height coverage. Transparent
+    // PNG is used for the monument overlays, which sit on top of any surface.
+    FORMAT: format === 'png' ? 'image/png' : 'image/jpeg',
+    TRANSPARENT: format === 'png' ? 'TRUE' : 'FALSE',
   });
   return `${base}?${params.toString()}`;
 }
@@ -652,9 +668,10 @@ async function fetchWmsBlob(
   bounds: GeoBounds,
   signal: AbortSignal | undefined,
   size = WMS_SIZE,
+  format: WmsFormat = 'jpeg',
 ): Promise<Blob | null> {
   try {
-    const res = await requestWithTimeout(buildWmsUrl(base, layer, bounds, size), {}, signal, 28000);
+    const res = await requestWithTimeout(buildWmsUrl(base, layer, bounds, size, format), {}, signal, 28000);
     if (!res.ok) return null;
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.startsWith('image/')) return null;
@@ -670,14 +687,76 @@ async function fetchWmsBitmap(
   bounds: GeoBounds,
   signal: AbortSignal | undefined,
   size = WMS_SIZE,
+  format: WmsFormat = 'jpeg',
 ): Promise<ImageBitmap | null> {
-  const blob = await fetchWmsBlob(base, layer, bounds, signal, size);
+  const blob = await fetchWmsBlob(base, layer, bounds, signal, size, format);
   if (!blob) return null;
   try {
     return await createImageBitmap(blob);
   } catch {
     return null;
   }
+}
+
+/**
+ * One transparent overlay image for the 3D land: the official Bodendenkmäler and
+ * Naturdenkmäler WMS images over the same area, drawn on one canvas. Height colours and
+ * sharp tiles stay untouched, so the layer can be switched on and off at any time.
+ */
+export async function fetchMonumentOverlay(
+  bounds: GeoBounds,
+  signal?: AbortSignal,
+): Promise<HTMLCanvasElement | null> {
+  const key = [bounds.minE, bounds.minN, bounds.maxE, bounds.maxN].map((v) => v.toFixed(2)).join('|');
+  const cached = monumentOverlayCache.get(key);
+  if (cached) {
+    monumentOverlayCache.delete(key);
+    monumentOverlayCache.set(key, cached);
+    return cached;
+  }
+
+  // The nature layer draws small point symbols at a fixed pixel size. Ask for a smaller
+  // image and scale it up, so the yellow marks stay easy to see on the 3D land.
+  const size = TEXTURE_SIZE;
+  const naturSize = 768;
+  const [boden, natur] = await Promise.all([
+    fetchWmsBitmap(WMS_BODENDENKMAL, LAYER_BODENDENKMAL, bounds, signal, size, 'png'),
+    fetchWmsBitmap(WMS_NATURDENKMAL, LAYERS_NATURDENKMAL, bounds, signal, naturSize, 'png'),
+  ]);
+  if (signal?.aborted) {
+    boden?.close();
+    natur?.close();
+    return null;
+  }
+  if (!boden && !natur) return null;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    boden?.close();
+    natur?.close();
+    return null;
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (boden) {
+    ctx.drawImage(boden, 0, 0, size, size);
+    boden.close();
+  }
+  if (natur) {
+    ctx.drawImage(natur, 0, 0, size, size);
+    natur.close();
+  }
+
+  monumentOverlayCache.set(key, canvas);
+  while (monumentOverlayCache.size > MAX_MONUMENT_OVERLAYS) {
+    const oldestKey = monumentOverlayCache.keys().next().value as string | undefined;
+    if (oldestKey === undefined) break;
+    monumentOverlayCache.delete(oldestKey);
+  }
+  return canvas;
 }
 
 type ImageSurface = 'aerial' | 'lidar' | 'historic';

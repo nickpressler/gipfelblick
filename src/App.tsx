@@ -23,6 +23,7 @@ import {
   downloadArea,
   ensureSurface,
   fetchHeightsAt,
+  fetchMonumentOverlay,
   fetchPointHeight,
   loadTerrain,
 } from './lib/api';
@@ -88,6 +89,7 @@ interface InitialState {
   place: Place;
   style: SurfaceStyle;
   colors: boolean;
+  monuments: boolean;
   area: AreaPreset;
   exag: ExagPreset;
   view3d: boolean;
@@ -224,6 +226,13 @@ function getInitialState(): InitialState {
   else if (storedColors === '0') colors = false;
   else colors = false;
 
+  const monParam = params.get('mon');
+  const storedMonuments = readRaw('gb_monuments');
+  let monuments: boolean;
+  if (monParam === '1') monuments = true;
+  else if (monParam === '0') monuments = false;
+  else monuments = storedMonuments === '1';
+
   const area = readParamEnum(params, 'area', AREA_VALUES) ?? readEnum('gb_area', AREA_VALUES, 'balanced');
   const exag = readParamEnum(params, 'relief', EXAG_VALUES) ?? readEnum('gb_exag', EXAG_VALUES, 'clear');
 
@@ -253,7 +262,7 @@ function getInitialState(): InitialState {
     initialView = { fitBavaria: true, lon: 11.35, lat: 48.85, zoom: 6.9 };
   }
 
-  return { place, style, colors, area, exag, view3d, compare, initialView, measure, measureName };
+  return { place, style, colors, monuments, area, exag, view3d, compare, initialView, measure, measureName };
 }
 
 /** A friendly default name for a measurement that is about to be saved. */
@@ -284,6 +293,7 @@ export function App() {
   const [place, setPlace] = useState<Place>(initial.place);
   const [style, setStyle] = useState<SurfaceStyle>(initial.style);
   const [colors, setColors] = useState(initial.colors);
+  const [monuments, setMonuments] = useState(initial.monuments);
   const [area, setArea] = useState<AreaPreset>(initial.area);
   const [exag, setExag] = useState<ExagPreset>(initial.exag);
   const [view3d, setView3d] = useState(initial.view3d);
@@ -297,6 +307,10 @@ export function App() {
 
   const [terrain, setTerrain] = useState<TerrainPayload | null>(null);
   const [terrainMatchedKey, setTerrainMatchedKey] = useState<string | null>(null);
+  const [monumentOverlay, setMonumentOverlay] = useState<{
+    key: string;
+    canvas: HTMLCanvasElement | null;
+  } | null>(null);
   const [textureRev, setTextureRev] = useState(0);
   const [surfaceLoading, setSurfaceLoading] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(initial.view3d ? 'loading' : 'ready');
@@ -510,6 +524,27 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view3d, place.lat, place.lon, place.offsetE, place.offsetN, area, retryNonce, showToast]);
 
+  // Load the official monument overlay for the 3D land when the layer is on. The height grid
+  // refines in place with the same area, so only a new area or a toggle starts a new request.
+  useEffect(() => {
+    if (!monuments || !view3d || !terrain || terrainMatchedKey !== currentKey) {
+      if (!monuments) setMonumentOverlay(null);
+      return;
+    }
+    const key = terrain.cacheKey ?? currentKey;
+    const controller = new AbortController();
+    fetchMonumentOverlay(terrain.heights.bounds, controller.signal)
+      .then((canvas) => {
+        if (controller.signal.aborted) return;
+        setMonumentOverlay(canvas ? { key, canvas } : null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setMonumentOverlay(null);
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monuments, view3d, currentKey, terrainMatchedKey, retryNonce]);
+
   // Fetch the surface (or the height colours) on demand when the loaded 3D terrain lacks it.
   useEffect(() => {
     if (!view3d || !fresh || !terrain) {
@@ -575,7 +610,7 @@ export function App() {
         null,
         '',
         buildShareUrl(
-          { place: shareable, style, colors, area, exag, view3d },
+          { place: shareable, style, colors, monuments, area, exag, view3d },
           { measure, measureName, viewport: hideViewport ? null : mapViewport, compare },
         ),
       );
@@ -585,13 +620,14 @@ export function App() {
     try {
       window.localStorage.setItem('gb_style', style);
       window.localStorage.setItem('gb_colors', colors ? '1' : '0');
+      window.localStorage.setItem('gb_monuments', monuments ? '1' : '0');
       window.localStorage.setItem('gb_area', area);
       window.localStorage.setItem('gb_exag', exag);
       if (PLACES_BY_ID[shareable.id]) window.localStorage.setItem('gb_last_place', shareable.id);
     } catch {
       // Ignore blocked storage.
     }
-  }, [place, style, colors, area, exag, view3d, compare, measureOpen, measureMode, measurePoints, measureName, mapViewport, shareablePlace]);
+  }, [place, style, colors, monuments, area, exag, view3d, compare, measureOpen, measureMode, measurePoints, measureName, mapViewport, shareablePlace]);
 
   // Escape clears a height reading when it has focus outside the 3D view.
   useEffect(() => {
@@ -774,6 +810,10 @@ export function App() {
 
   const handleColorsChange = useCallback((next: boolean) => {
     setColors(next);
+  }, []);
+
+  const handleMonumentsChange = useCallback((next: boolean) => {
+    setMonuments(next);
   }, []);
 
   /** A press and hold in 3D moved the orbit point: move the rendered area to that spot too. */
@@ -1005,6 +1045,7 @@ export function App() {
       place: shareablePlace(place),
       style,
       colors,
+      monuments,
       area,
       exag,
       view3d,
@@ -1012,7 +1053,7 @@ export function App() {
       ...(!view3d && !privatePlace && viewport ? { viewport } : {}),
       ...(!view3d && compare ? { compare } : {}),
     };
-  }, [place, style, colors, area, exag, view3d, compare, shareablePlace]);
+  }, [place, style, colors, monuments, area, exag, view3d, compare, shareablePlace]);
 
   /** Keep the new list in this browser. Returns false when the browser will not store it. */
   const commitProjects = useCallback((next: Project[]): boolean => {
@@ -1167,7 +1208,7 @@ export function App() {
     const url =
       window.location.origin +
       buildShareUrl(
-        { place: shareablePlace(place), style, colors, area, exag, view3d },
+        { place: shareablePlace(place), style, colors, monuments, area, exag, view3d },
         { measure: { mode: measureMode, points: measurePoints }, measureName },
       );
     const ok = await copyText(url);
@@ -1177,7 +1218,7 @@ export function App() {
         : 'The link could not be copied. Copy it from the address bar instead.',
       ok ? 'success' : 'error',
     );
-  }, [place, shareablePlace, style, colors, area, exag, view3d, measureMode, measurePoints, measureName, showToast]);
+  }, [place, shareablePlace, style, colors, monuments, area, exag, view3d, measureMode, measurePoints, measureName, showToast]);
 
   const handleCopyItemLink = useCallback(
     async (item: ProjectItem): Promise<boolean> => {
@@ -1189,6 +1230,7 @@ export function App() {
             place: view.place,
             style: view.style,
             colors: view.colors,
+            monuments: view.monuments === true,
             area: view.area,
             exag: view.exag,
             view3d: view.compare ? false : view.view3d,
@@ -1223,6 +1265,7 @@ export function App() {
       setPlace(targetPlace);
       setStyle(view.style);
       setColors(view.colors);
+      setMonuments(view.monuments === true);
       setArea(view.area);
       setExag(view.exag);
       setErrorMessage(null);
@@ -1406,6 +1449,11 @@ export function App() {
   const compareDefaultName = compare
     ? `${viewPlace.name} · ${STYLE_META[compare.left].short} / ${STYLE_META[compare.right].short}`
     : 'Map comparison';
+  const terrainOverlayKey = terrain ? (terrain.cacheKey ?? currentKey) : null;
+  const activeMonumentOverlay =
+    monuments && view3d && fresh && monumentOverlay && terrainOverlayKey === monumentOverlay.key
+      ? monumentOverlay.canvas
+      : null;
 
   return (
     <div className="app">
@@ -1433,6 +1481,8 @@ export function App() {
         errorMessage={errorMessage}
         style={style}
         colors={colors}
+        monuments={monuments}
+        monumentOverlay={activeMonumentOverlay}
         area={area}
         exag={exag}
         spin={spin}
@@ -1460,6 +1510,7 @@ export function App() {
         measureProfileLoading={measureProfileLoading}
         onStyle={handleStyleChange}
         onColors={handleColorsChange}
+        onMonuments={handleMonumentsChange}
         onArea={handleAreaChange}
         onExag={handleExagChange}
         onSpin={setSpin}
@@ -1521,6 +1572,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         style={style}
         colors={colors}
+        monuments={monuments}
         area={area}
         exag={exag}
         spin={spin}
@@ -1529,6 +1581,7 @@ export function App() {
         areaDownloading={areaDownloading}
         onStyle={handleStyleChange}
         onColors={handleColorsChange}
+        onMonuments={handleMonumentsChange}
         onArea={handleAreaChange}
         onExag={handleExagChange}
         onSpin={setSpin}

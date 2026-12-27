@@ -16,8 +16,9 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
           Gipfelblick opens as an official map of Bavaria that you can drag and zoom like any other
           map. Switch <strong>3D</strong> on when you want to tilt, spin and lift the land. Aerial
           photos, LiDAR relief and old survey maps lie on top of the same ground, and the height
-          colours can be switched on or off over any of them on the map, or on the 3D land. There is
-          one mode: every tool is always there.
+          colours can be switched on or off over any of them on the map, or on the 3D land.{' '}
+          <strong>Monuments</strong> adds official Bodendenkmäler and Naturdenkmäler over every
+          map. There is one mode: every tool is always there.
         </p>
 
         <ol className="help-steps">
@@ -43,7 +44,10 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 <strong>Historical map</strong> all show the same ground. Press{' '}
                 <strong>Compare</strong> to see two of them side by side: pull the line in the middle
                 left or right to change what each side shows. <strong>Height colours</strong> adds a
-                colour scale and contour lines; they are off while you compare.
+                colour scale and contour lines; they are off while you compare.{' '}
+                <strong>Monuments</strong> shows known archaeological sites (Bodendenkmäler) and
+                protected natural monuments (Naturdenkmäler) over any map type, in Compare and on
+                the 3D land.
               </p>
             </div>
           </li>
@@ -152,7 +156,9 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               off over any surface on the 2D map, and on the 3D land. It stretches one colour ramp
               across the heights in view and adds contour lines — lines that join points of equal
               height. In 3D, turn the colours off to pick another surface, because the colours cover
-              the land there.
+              the land there. <strong>Monuments</strong> adds two official layers: red areas for
+              known Bodendenkmäler (archaeological sites) and yellow marks for Naturdenkmäler
+              (natural monuments such as old trees, rocks and springs).
             </p>
           </section>
 

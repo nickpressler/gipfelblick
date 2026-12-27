@@ -6,7 +6,16 @@ import { CircleAlert, GripVertical } from 'lucide-react';
 import type { CompareState, OverlayInfo, Place, SurfaceStyle } from '../types';
 import { STYLE_META } from '../types';
 import { CITIES, CITY_MIN_ZOOM, type City } from '../data/cities';
-import { WMS_DOP20, WMS_HISTORIC, WMS_RELIEF, fetchHeightGridForBounds } from '../lib/api';
+import {
+  LAYER_BODENDENKMAL,
+  LAYERS_NATURDENKMAL,
+  WMS_BODENDENKMAL,
+  WMS_DOP20,
+  WMS_HISTORIC,
+  WMS_NATURDENKMAL,
+  WMS_RELIEF,
+  fetchHeightGridForBounds,
+} from '../lib/api';
 import { getArea } from '../lib/areaCache';
 import {
   areaColorsInfo,
@@ -47,6 +56,8 @@ interface MapViewProps {
   style: SurfaceStyle;
   /** Height colours layer on top of the chosen surface. */
   colors: boolean;
+  /** Official Bodendenkmäler and Naturdenkmäler layer over every map. */
+  monuments: boolean;
   /** When set, the map is split: left surface on the left, right surface on the right. */
   compare: CompareState | null;
   /** Key of the downloaded map section for this place and area, or null when it is not stored. */
@@ -151,6 +162,15 @@ function wmsTileUrl(base: string, layer: string): string {
   );
 }
 
+// Transparent official overlay tiles for the monument layer. 512 px images keep the official
+// point symbols at their intended size, over any surface and over the height colours.
+function wmsOverlayTileUrl(base: string, layers: string): string {
+  return (
+    `${base}?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layers}&STYLES=` +
+    `&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=512&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE`
+  );
+}
+
 function buildStyle(): Record<string, unknown> {
   const raster = (opacity = 1, extra: Record<string, unknown> = {}) => ({
     'raster-fade-duration': 120,
@@ -183,6 +203,20 @@ function buildStyle(): Record<string, unknown> {
         minzoom: 0,
         maxzoom: 20,
       },
+      'monument-boden': {
+        type: 'raster',
+        tiles: [wmsOverlayTileUrl(WMS_BODENDENKMAL, LAYER_BODENDENKMAL)],
+        tileSize: 512,
+        minzoom: 0,
+        maxzoom: 20,
+      },
+      'monument-natur': {
+        type: 'raster',
+        tiles: [wmsOverlayTileUrl(WMS_NATURDENKMAL, LAYERS_NATURDENKMAL)],
+        tileSize: 512,
+        minzoom: 0,
+        maxzoom: 20,
+      },
     },
     layers: [
       { id: 'bg', type: 'background', paint: { 'background-color': '#e7e1d4' } },
@@ -190,6 +224,20 @@ function buildStyle(): Record<string, unknown> {
       { id: 'relief', type: 'raster', source: 'relief', layout: { visibility: 'none' }, paint: raster(1, { 'raster-contrast': 0.1, 'raster-brightness-min': 0.03, 'raster-brightness-max': 0.99 }) },
       { id: 'hist-pos', type: 'raster', source: 'hist-pos', layout: { visibility: 'none' }, paint: raster() },
       { id: 'hist-ur', type: 'raster', source: 'hist-ur', layout: { visibility: 'none' }, paint: raster() },
+      {
+        id: 'monument-boden',
+        type: 'raster',
+        source: 'monument-boden',
+        layout: { visibility: 'none' },
+        paint: raster(1, { 'raster-fade-duration': 0 }),
+      },
+      {
+        id: 'monument-natur',
+        type: 'raster',
+        source: 'monument-natur',
+        layout: { visibility: 'none' },
+        paint: raster(1, { 'raster-fade-duration': 0 }),
+      },
     ],
   };
 }
@@ -211,6 +259,12 @@ function applyLook(map: MapLibreMap, look: SurfaceStyle, zoom: number): void {
   const wantUr = hist && zoom >= HIST_SPLIT_ZOOM;
   setVisOn(map, 'hist-pos', hist && !wantUr);
   setVisOn(map, 'hist-ur', wantUr);
+}
+
+/** Show or hide the official monument overlays on one map. */
+function applyMonuments(map: MapLibreMap, visible: boolean): void {
+  setVisOn(map, 'monument-boden', visible);
+  setVisOn(map, 'monument-natur', visible);
 }
 
 function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
@@ -244,6 +298,7 @@ export function MapView({
   place,
   style,
   colors,
+  monuments,
   compare,
   downloadKey,
   initialView,
@@ -293,6 +348,7 @@ export function MapView({
     active,
     style,
     colors,
+    monuments,
     compare,
     measureActive,
     measureMode,
@@ -309,6 +365,7 @@ export function MapView({
     active,
     style,
     colors,
+    monuments,
     compare,
     measureActive,
     measureMode,
@@ -386,10 +443,13 @@ export function MapView({
       const current = propsRef.current;
       const mainLook = current.compare ? current.compare.right : current.style;
       applyLook(map, mainLook, map.getZoom());
+      const showMonuments = current.monuments && current.active;
+      applyMonuments(map, showMonuments);
       if (overlayLayerRef.current) setVisOn(map, 'height-overlay', current.colors && !current.compare);
       const cm = compareMapRef.current;
       if (cm && compareReadyRef.current && current.compare) {
         applyLook(cm, current.compare.left, map.getZoom());
+        applyMonuments(cm, showMonuments);
       }
       syncDownloaded();
     };
@@ -399,7 +459,12 @@ export function MapView({
       const current = propsRef.current;
       if (!overlayLayerRef.current) {
         map.addSource('height-overlay', { type: 'image', url: entry.url, coordinates: entry.coordinates });
-        const before = map.getLayer('measure-area') ? 'measure-area' : undefined;
+        // Height colours sit above the base surface but below the monument overlays.
+        const before = map.getLayer('monument-boden')
+          ? 'monument-boden'
+          : map.getLayer('measure-area')
+            ? 'measure-area'
+            : undefined;
         map.addLayer(
           {
             id: 'height-overlay',
@@ -851,6 +916,7 @@ export function MapView({
             compareReadyRef.current = true;
             const cur = propsRef.current;
             if (cur.compare) applyLook(cm, cur.compare.left, map.getZoom());
+            applyMonuments(cm, cur.monuments && cur.active);
             addMeasureLayers(cm);
             cm.jumpTo({
               center: map.getCenter(),
@@ -868,6 +934,7 @@ export function MapView({
           });
         } else if (compareReadyRef.current) {
           applyLook(compareMapRef.current, current.compare.left, map.getZoom());
+          applyMonuments(compareMapRef.current, current.monuments && current.active);
         }
       } else if (!current.compare) {
         destroyCompare();
@@ -958,7 +1025,7 @@ export function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // React to view, surface, colour and compare changes.
+  // React to view, surface, colour, monument and compare changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -977,7 +1044,7 @@ export function MapView({
     apiRef.current?.refreshSummits();
     apiRef.current?.refreshCities();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, style, colors, compare]);
+  }, [active, style, colors, monuments, compare]);
 
   // Load the images of a downloaded map section so the 2D map and its height colours use them.
   useEffect(() => {
