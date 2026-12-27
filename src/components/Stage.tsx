@@ -107,7 +107,6 @@ interface StageProps {
   onColors(colors: boolean): void;
   onMonuments(monuments: boolean): void;
   onCrosshair(crosshair: boolean): void;
-  onSpotUse(lat: number, lon: number): void;
   onSpotClose(): void;
   onCenterSpot(info: { lat: number; lon: number; height: number } | null): void;
   onArea(area: AreaPreset): void;
@@ -140,6 +139,7 @@ interface StageProps {
   onViewport(view: MapViewport): void;
   onToggleMeasure(): void;
   onMeasurePoint(lat: number, lon: number): void;
+  onMeasureMove(index: number, lat: number, lon: number): void;
   onMeasureMode(mode: MeasureMode): void;
   onMeasureUndo(): void;
   onMeasureClear(): void;
@@ -192,7 +192,6 @@ export function Stage({
   onColors,
   onMonuments,
   onCrosshair,
-  onSpotUse,
   onSpotClose,
   onCenterSpot,
   onArea,
@@ -225,6 +224,7 @@ export function Stage({
   onViewport,
   onToggleMeasure,
   onMeasurePoint,
+  onMeasureMove,
   onMeasureMode,
   onMeasureUndo,
   onMeasureClear,
@@ -382,11 +382,11 @@ export function Stage({
           measurePoints={measurePoints}
           spot={spotReport}
           onPick={onMapPick}
-          onSpotUse={onSpotUse}
           onSpotClose={onSpotClose}
           onSummitPick={onSummitPick}
           onCityPick={onCityPick}
           onMeasurePoint={onMeasurePoint}
+          onMeasureMove={onMeasureMove}
           onOverlayInfo={onOverlayInfo}
           onOverlayLoading={onOverlayLoading}
           onOverlayError={onOverlayError}
@@ -452,12 +452,7 @@ export function Stage({
 
       {mobilePinCard && spotReport && (
         <div className="mobile-spot-card">
-          <SpotCard
-            report={spotReport}
-            variant="pin"
-            onClose={onSpotClose}
-            onUse={() => onSpotUse(spotReport.lat, spotReport.lon)}
-          />
+          <SpotCard report={spotReport} variant="pin" onClose={onSpotClose} />
         </div>
       )}
 

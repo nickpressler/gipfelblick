@@ -777,15 +777,6 @@ export function App() {
     setSpotPin({ lat, lon, zoom, token: spotSeq.current });
   }, []);
 
-  /** Move the main place pin to the spot that is open in the info card. */
-  const handleSpotUse = useCallback(
-    (lat: number, lon: number) => {
-      setSpotPin(null);
-      handleMapPick(lat, lon);
-    },
-    [handleMapPick],
-  );
-
   const handleSpotClose = useCallback(() => {
     setSpotPin(null);
   }, []);
@@ -952,6 +943,17 @@ export function App() {
 
   const handleMeasurePoint = useCallback((lat: number, lon: number) => {
     setMeasurePoints((prev) => (prev.length >= MAX_MEASURE_POINTS ? prev : [...prev, { lat, lon }]));
+  }, []);
+
+  const handleMeasureMove = useCallback((index: number, lat: number, lon: number) => {
+    setMeasurePoints((prev) => {
+      if (index < 0 || index >= prev.length) return prev;
+      const point = prev[index];
+      if (point.lat === lat && point.lon === lon) return prev;
+      const next = prev.slice();
+      next[index] = { lat, lon };
+      return next;
+    });
   }, []);
 
   const handleMeasureMode = useCallback((mode: MeasureMode) => {
@@ -1612,7 +1614,6 @@ export function App() {
         spotReport={clickedReport}
         centreReport={centreReport}
         onCrosshair={handleCrosshairChange}
-        onSpotUse={handleSpotUse}
         onSpotClose={handleSpotClose}
         onCenterSpot={handleCenterSpot}
         onArea={handleAreaChange}
@@ -1645,6 +1646,7 @@ export function App() {
         onViewport={handleViewport}
         onToggleMeasure={handleMeasureToggle}
         onMeasurePoint={handleMeasurePoint}
+        onMeasureMove={handleMeasureMove}
         onMeasureMode={handleMeasureMode}
         onMeasureUndo={handleMeasureUndo}
         onMeasureClear={handleMeasureClear}

@@ -72,11 +72,12 @@ interface MapViewProps {
   /** Temporary spot under the last map click, with its live data. */
   spot: SpotReport | null;
   onPick(lat: number, lon: number, zoom: number): void;
-  onSpotUse(lat: number, lon: number): void;
   onSpotClose(): void;
   onSummitPick(summit: Summit): void;
   onCityPick(city: City): void;
   onMeasurePoint(lat: number, lon: number): void;
+  /** A measure point was dragged to a new spot. */
+  onMeasureMove(index: number, lat: number, lon: number): void;
   onOverlayInfo(info: OverlayInfo | null): void;
   onOverlayLoading(loading: boolean): void;
   onOverlayError(): void;
@@ -314,11 +315,11 @@ export function MapView({
   measurePoints,
   spot,
   onPick,
-  onSpotUse,
   onSpotClose,
   onSummitPick,
   onCityPick,
   onMeasurePoint,
+  onMeasureMove,
   onOverlayInfo,
   onOverlayLoading,
   onOverlayError,
@@ -349,6 +350,7 @@ export function MapView({
   const compareSummitMarkersRef = useRef<Marker[]>([]);
   const cityMarkersRef = useRef<Marker[]>([]);
   const compareCityMarkersRef = useRef<Marker[]>([]);
+  const measureHandlesRef = useRef<Marker[]>([]);
   const summitSeqRef = useRef(0);
   const citySeqRef = useRef(0);
   const styleReadyRef = useRef(false);
@@ -379,6 +381,7 @@ export function MapView({
     onSummitPick,
     onCityPick,
     onMeasurePoint,
+    onMeasureMove,
     onOverlayInfo,
     onOverlayLoading,
     onOverlayError,
@@ -396,6 +399,7 @@ export function MapView({
     onSummitPick,
     onCityPick,
     onMeasurePoint,
+    onMeasureMove,
     onOverlayInfo,
     onOverlayLoading,
     onOverlayError,
@@ -810,6 +814,36 @@ export function MapView({
       }
     };
 
+    // One draggable handle on each measure point, so a placed point can be moved.
+    const syncMeasureHandles = () => {
+      const current = propsRef.current;
+      const pts = measurePointsRef.current;
+      const want = current.measureActive ? pts.length : 0;
+      const handles = measureHandlesRef.current;
+      while (handles.length > want) handles.pop()?.remove();
+      while (handles.length < want) {
+        const index = handles.length;
+        const el = document.createElement('div');
+        el.className = 'measure-handle';
+        el.dataset.index = String(index);
+        el.title = 'Drag to move this point';
+        el.setAttribute('aria-label', `Point ${index + 1}. Drag to move.`);
+        const handle = new Marker({ element: el, anchor: 'center', draggable: true });
+        handle.on('dragstart', () => el.classList.add('is-dragging'));
+        handle.on('drag', () => {
+          const pos = handle.getLngLat();
+          propsRef.current.onMeasureMove(Number(el.dataset.index), pos.lat, pos.lng);
+        });
+        handle.on('dragend', () => el.classList.remove('is-dragging'));
+        handles.push(handle);
+      }
+      for (let i = 0; i < want; i++) {
+        const p = pts[i];
+        handles[i].setLngLat([p.lon, p.lat]);
+        if (!handles[i].getElement().isConnected) handles[i].addTo(map);
+      }
+    };
+
     // Draw the measure line, polygon and corner points.
     const refreshMeasure = () => {
       if (!styleReadyRef.current) return;
@@ -819,6 +853,7 @@ export function MapView({
         setGeo('measure-line', EMPTY_GEOJSON);
         setGeo('measure-area', EMPTY_GEOJSON);
         setGeo('measure-points', EMPTY_GEOJSON);
+        syncMeasureHandles();
         return;
       }
       const coords = pts.map((p) => [p.lon, p.lat]);
@@ -838,6 +873,7 @@ export function MapView({
           geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
         })),
       });
+      syncMeasureHandles();
     };
 
     const reportViewport = () => {
@@ -992,12 +1028,14 @@ export function MapView({
     });
     map.on('click', (event) => {
       const current = propsRef.current;
+      const target = event.originalEvent.target;
       if (current.measureActive) {
+        // A click on a drag handle must not add a new point.
+        if (target instanceof Element && target.closest('.measure-handle')) return;
         current.onMeasurePoint(event.lngLat.lat, event.lngLat.lng);
         return;
       }
       // Clicks on the temporary spot popup must not drop a new pin.
-      const target = event.originalEvent.target;
       if (target instanceof Element && target.closest('.spot-popup-anchor')) return;
       current.onPick(event.lngLat.lat, event.lngLat.lng, map.getZoom());
     });
@@ -1037,6 +1075,7 @@ export function MapView({
       destroyCompare();
       clearMarkers(summitMarkersRef);
       clearMarkers(cityMarkersRef);
+      clearMarkers(measureHandlesRef);
       spotPopupRef.current?.remove();
       spotPinMarkerRef.current?.remove();
       spotPopupRef.current = null;
@@ -1364,12 +1403,7 @@ export function MapView({
     </div>
     {spot &&
       createPortal(
-        <SpotCard
-          report={spot}
-          variant="pin"
-          onClose={onSpotClose}
-          onUse={() => onSpotUse(spot.lat, spot.lon)}
-        />,
+        <SpotCard report={spot} variant="pin" onClose={onSpotClose} />,
         spotHost,
       )}
     </>

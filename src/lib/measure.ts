@@ -137,6 +137,76 @@ export function climbStats(values: Array<number | null>): ClimbStats | null {
   return { up, down, min, max, missing };
 }
 
+const COMPASS_POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
+
+export interface DirectLine {
+  /** Straight-line distance from the first point to the last, in meters. */
+  meters: number;
+  /** Compass bearing from the first point to the last, in degrees clockwise from north. null at one spot. */
+  bearing: number | null;
+  /** 8-point compass label for the bearing: N, NE, E and so on. */
+  compass: string | null;
+}
+
+/** Straight-line distance and bearing from the first point to the last point of a line. */
+export function directLine(points: MeasurePoint[]): DirectLine | null {
+  if (points.length < 2) return null;
+  const first = points[0];
+  const last = points[points.length - 1];
+  const meters = haversineKm(first.lat, first.lon, last.lat, last.lon) * 1000;
+  if (meters < 0.5) return { meters, bearing: null, compass: null };
+  const phi1 = (first.lat * Math.PI) / 180;
+  const phi2 = (last.lat * Math.PI) / 180;
+  const dLon = ((last.lon - first.lon) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLon);
+  const bearing = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  const compass = COMPASS_POINTS[Math.round(bearing / 45) % 8];
+  return { meters, bearing, compass };
+}
+
+export interface AreaExtent {
+  /** North-south size in meters. */
+  ns: number;
+  /** East-west size in meters. */
+  ew: number;
+}
+
+/** North-south and east-west size of the box around the points, in meters. */
+export function areaExtent(points: MeasurePoint[]): AreaExtent | null {
+  if (points.length < 2) return null;
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const point of points) {
+    if (point.lon < west) west = point.lon;
+    if (point.lon > east) east = point.lon;
+    if (point.lat < south) south = point.lat;
+    if (point.lat > north) north = point.lat;
+  }
+  const lat0 = (south + north) / 2;
+  const lon0 = (west + east) / 2;
+  return {
+    ns: haversineKm(south, lon0, north, lon0) * 1000,
+    ew: haversineKm(lat0, west, lat0, east) * 1000,
+  };
+}
+
+/** Average slope in percent along a line: net height change over the line length. null when unknown. */
+export function averageSlopePercent(values: Array<number | null>, meters: number): number | null {
+  if (meters <= 0) return null;
+  let first: number | null = null;
+  let last: number | null = null;
+  for (const value of values) {
+    if (value == null || !Number.isFinite(value)) continue;
+    if (first == null) first = value;
+    last = value;
+  }
+  if (first == null || last == null) return null;
+  return ((last - first) / meters) * 100;
+}
+
 /** A distance line or area outline, as shown by the measure tool and saved in projects. */
 export interface MeasureGeometry {
   mode: MeasureMode;

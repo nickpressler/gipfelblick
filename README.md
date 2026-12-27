@@ -26,15 +26,17 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
   with your view settings.
 - **Spot cards**: a click on the 2D map or the 3D land drops a temporary pin and opens a card with
   the official height, WGS84 and UTM coordinates, nearest place and, with Monuments on, the
-  official Boden- or Naturdenkmal record from the same WMS layers. The card does not replace the
-  main pin; **Make this the place** moves the main pin there. A map click no longer drops a
-  permanent pin.
+  official Boden- or Naturdenkmal record from the same WMS layers. The card does not change the
+  main pin; close the card to clear the temporary pin, and a map click never drops a permanent
+  pin.
 - **Target**: a crosshair in the middle of the 2D map or 3D land with a live card for the spot
   under it (height, coordinates, nearest place and monument info). It works while you pan the map
   or turn the 3D land; in 3D it stops the automatic spin so the centre stays still. Saved as
   `gb_crosshair` (`cross=1/0` in a link).
-- **Measure tool**: a spot height, distance with climb, descent and height profile, or area and
-  edge length
+- **Measure tool**: a spot height, distance with climb, descent and a height profile (point at or
+  drag along the chart to read the distance and height there), straight-line distance, bearing
+  and average slope, or an area with edge length and north–south and east–west size. Drag any
+  point on the map to move it.
 - **Projects and artifacts**: save a location, a measurement or a map comparison as an artifact
   in named projects (stored in the browser). The left sidebar shows your projects and artifacts
   for one-click reopening. Copy a link that reopens the map with the artifact shown.

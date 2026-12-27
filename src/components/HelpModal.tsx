@@ -63,8 +63,7 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 Click or tap the map to drop a temporary pin. A card opens with that spot&rsquo;s
                 official height, coordinates, nearest place and, with <strong>Monuments</strong>{' '}
                 on, the official Boden- or Naturdenkmal record. The main pin stays where it was.
-                Press <strong>Make this the place</strong> in the card to move the main pin there,
-                or close the card to clear the temporary pin. Press <strong>3D</strong> to lift the
+                Close the card to clear the temporary pin. Press <strong>3D</strong> to lift the
                 land around the middle of the 2D map. In 3D, click or tap the ground to open the
                 same spot card. Hold the ground to move the point you spin around and to load the
                 land around that spot. Drag to spin, scroll or pinch to zoom right in close, and
@@ -73,7 +72,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
                 under the crosshair and follows the middle of the map or the 3D land; in 3D it stops
                 the automatic spin so the spot stays still. Use <strong>Measure</strong> on the map
                 to click a spot, a line or a shape and read its height, distance, climb, height
-                profile or area.
+                profile or area. Drag any point to move it, and point at or drag along a height
+                profile to read the distance and height there.
               </p>
             </div>
           </li>
@@ -124,11 +124,14 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Measure</h3>
               <p>
-                Press <strong>Measure</strong> and click the map to add points. One point reads the
-                official height of that spot. In <strong>Distance</strong> mode a line gives the
-                length, the climb and descent, and a height profile. In <strong>Area</strong> mode a
-                closed shape shows its size and edge length. <strong>Undo</strong>,{' '}
-                <strong>Clear</strong> or <strong>Esc</strong> take points away.
+                Press <strong>Measure</strong> and click the map to add points. Drag any point to
+                move it. One point reads the official height of that spot. In{' '}
+                <strong>Distance</strong> mode a line gives the length, the climb and descent, a
+                height profile that you can point at or drag along to read the distance and height
+                there, the straight-line distance, the bearing and the average slope. In{' '}
+                <strong>Area</strong> mode a closed shape shows its size, edge length, and
+                north–south and east–west size. <strong>Undo</strong>, <strong>Clear</strong> or{' '}
+                <strong>Esc</strong> take points away.
               </p>
             </article>
             <article className="use-tile">

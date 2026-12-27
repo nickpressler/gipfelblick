@@ -7,8 +7,6 @@ interface SpotCardProps {
   report: SpotReport;
   variant: 'pin' | 'probe' | 'centre';
   onClose?: () => void;
-  /** The 2D pin card can hand the spot over to the main place pin. */
-  onUse?: () => void;
 }
 
 function isAreaNaturdenkmal(item: MonumentInfo): boolean {
@@ -53,7 +51,7 @@ function SpotMonument({ item }: { item: MonumentInfo }) {
  * The info menu for a spot: official height, coordinates, nearest place and, when Monuments
  * is on and the spot lies on a protected site, the official Boden- or Naturdenkmal text.
  */
-export function SpotCard({ report, variant, onClose, onUse }: SpotCardProps) {
+export function SpotCard({ report, variant, onClose }: SpotCardProps) {
   const title = variant === 'centre' ? 'Centre target' : 'Spot details';
   const utm = lonLatToUtm32(report.lon, report.lat);
   const placeLabel = report.placeName
@@ -150,12 +148,6 @@ export function SpotCard({ report, variant, onClose, onUse }: SpotCardProps) {
         </div>
       )}
 
-      {variant === 'pin' && onUse && (
-        <button type="button" className="spot-card__use" onClick={onUse}>
-          <MapPin size={13} aria-hidden="true" />
-          <span>Make this the place</span>
-        </button>
-      )}
     </div>
   );
 }

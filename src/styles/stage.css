@@ -1169,33 +1169,6 @@
   flex: none;
 }
 
-.spot-card__use {
-  margin-top: 1px;
-  width: 100%;
-  height: 32px;
-  padding: 0 12px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  border: none;
-  border-radius: 999px;
-  background: var(--ink);
-  color: var(--cream);
-  font-size: 11.5px;
-  font-weight: 680;
-  transition: background 0.15s ease;
-}
-
-.spot-card__use:hover {
-  background: var(--forest);
-}
-
-.spot-card__use:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
 /* ——— Centre target reticle and data card ——— */
 
 .center-cross {
@@ -1957,9 +1930,5 @@
 
   .stage--mobile .center-spot .spot-card__height strong {
     font-size: 19px;
-  }
-
-  .stage--mobile .spot-card__use {
-    height: 30px;
   }
 }
