@@ -30,8 +30,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
               <h3>Pick a place</h3>
               <p>
                 Search for a town, mountain or lake, tap a suggestion, click a city or summit
-                marker, or use <strong>Pick on map</strong> in the sidebar to set the main pin.
-                Clicking the map itself drops a temporary pin instead (see step 3). Use the{' '}
+                marker, or use <strong>Pick on map</strong> in the sidebar. Each choice drops a
+                temporary pin with its spot card (see step 3). Use the{' '}
                 <strong>+</strong> and <strong>−</strong> buttons or your mouse wheel to zoom right
                 in, and drag to move across the whole state. &ldquo;Near me&rdquo; asks your device
                 for its location once and does not save it.
@@ -60,15 +60,17 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <div>
               <h3>Read heights and go 3D</h3>
               <p>
-                Click or tap the map to drop a temporary pin. A card opens with that spot&rsquo;s
-                official height, coordinates, nearest place and, with <strong>Monuments</strong>{' '}
-                on, the official Boden- or Naturdenkmal record. The main pin stays where it was.
-                Close the card to clear the temporary pin. Press <strong>3D</strong> to lift the
-                land around the middle of the 2D map. In 3D, click or tap the ground to open the
-                same spot card. Hold the ground to move the point you spin around and to load the
-                land around that spot. Drag to spin, scroll or pinch to zoom right in close, and
-                double-click or double-tap a spot to zoom to it. Zooming never moves the land.
-                Press <strong>Map</strong> to go back. With <strong>Target</strong> on, the card sits
+                Click, hold or right-click the map (long-press on a touch screen) to drop a
+                temporary pin. A card opens with that spot&rsquo;s official height, coordinates,
+                nearest place and, with <strong>Monuments</strong> on, the official Boden- or
+                Naturdenkmal record. Search results, summits and town labels open as named
+                temporary pins too. There is no main pin: close the card to clear the pin. Press{' '}
+                <strong>3D</strong> to lift the land around the middle of the 2D map. In 3D, hold
+                or click the ground to open the same spot card. Drag with one finger or the left
+                mouse button, or use <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, to move
+                the land. Pinch or scroll to zoom, and twist with two fingers, right-drag or use
+                the arrow keys to turn. Double-click or double-tap a spot to zoom to it. Press{' '}
+                <strong>Map</strong> to go back. With <strong>Target</strong> on, the card sits
                 under the crosshair and follows the middle of the map or the 3D land; in 3D it stops
                 the automatic spin so the spot stays still. Use <strong>Measure</strong> on the map
                 to click a spot, a line or a shape and read its height, distance, climb, height
@@ -99,7 +101,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <article className="use-tile">
               <h3>Hiking</h3>
               <p>
-                Zoom in close to see summit markers with names and heights. Tap one to jump to it.{' '}
+                Zoom in close to see summit markers with names and heights. Tap one to open it as a
+                named temporary pin.{' '}
                 <strong>Aerial photo</strong> shows paths, woods and open fields, and{' '}
                 <strong>Height colours</strong> show the ups and downs of the climb.
               </p>
@@ -163,11 +166,13 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <p>
               <strong>Aerial photo</strong> shows official DOP20 pictures.{' '}
               <strong>LiDAR relief</strong> shows the official hillshade of the terrain model in
-              grey. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
+              grey on the 2D map; on the 3D land it is tinted with natural height colours over the
+              hillshade. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
               1817–1841 when zoomed out, and the detailed Uraufnahme parcel maps from 1808–1864 when
               zoomed in close. <strong>Height colours</strong> is a layer that can be switched on or
-              off over any surface on the 2D map, and on the 3D land. It stretches one colour ramp
-              across the heights in view and adds contour lines — lines that join points of equal
+              off over any surface on the 2D map, and on the 3D land. It stretches one natural ramp
+              across the heights in view, from green valleys through meadow and warm earth to
+              brown and grey rock, and adds contour lines — lines that join points of equal
               height. In 3D, turn the colours off to pick another surface, because the colours cover
               the land there. <strong>Monuments</strong> adds two official layers: red areas for
               known Bodendenkmäler (archaeological sites) and yellow marks for Naturdenkmäler
@@ -183,9 +188,10 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <p>
               City names mark 1,200 towns and cities of Bavaria, like on common map apps. Only the
               largest show far out; more names appear as you zoom in, and overlapping names are
-              left out. Click or tap a name to jump to that city. Summit dots with names and
-              heights from OpenStreetMap appear only when you are zoomed in close. Heights in the
-              official terrain may differ slightly from OpenStreetMap values.
+              left out. Click or tap a name to open that city as a named temporary pin. Summit
+              dots with names and heights from OpenStreetMap appear only when you are zoomed in
+              close; tap one to open the summit as a named temporary pin. Heights in the official
+              terrain may differ slightly from OpenStreetMap values.
             </p>
           </section>
 
@@ -206,7 +212,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
         <div className="kbd-card">
           <h3>On a keyboard in 3D</h3>
           <p>
-            <kbd>←</kbd> <kbd>→</kbd> turn · <kbd>↑</kbd> <kbd>↓</kbd> tilt · <kbd>+</kbd>{' '}
+            <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move · <kbd>←</kbd> <kbd>→</kbd>{' '}
+            turn · <kbd>↑</kbd> <kbd>↓</kbd> tilt · <kbd>+</kbd>{' '}
             <kbd>−</kbd> zoom · <kbd>Enter</kbd> read the center · <kbd>Space</kbd> spin ·{' '}
             <kbd>0</kbd> reset · <kbd>Esc</kbd> close measure
           </p>

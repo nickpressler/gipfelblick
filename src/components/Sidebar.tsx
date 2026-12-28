@@ -285,8 +285,8 @@ export function Sidebar({
             </>
           ) : (
             <div className="mobile-map-panel">
-              <p className="map-help">Tap anywhere in Bavaria to move the pin there.</p>
-              <LocatorMap place={place} variant="mobile" onPick={onMapPick} />
+              <p className="map-help">Tap anywhere in Bavaria to select a spot and open its details.</p>
+              <LocatorMap variant="mobile" onPick={onMapPick} />
             </div>
           )}
         </div>

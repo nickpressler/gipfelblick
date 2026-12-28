@@ -129,15 +129,17 @@ export function ViewSettings({
           </span>
           <span className="color-toggle__text">
             <strong>Height colours</strong>
-            <small>{colors ? 'On — colour scale with contour lines' : 'Off — show the surface as it is'}</small>
+            <small>{colors ? 'On — natural colours with contour lines' : 'Off — show the surface as it is'}</small>
           </span>
           <span className="color-toggle__switch" aria-hidden="true">
             <span />
           </span>
         </button>
         <p className="vs-note">
-          The same colours everywhere. On the 2D map they work over any surface; in 3D they use the
-          LiDAR hillshade underneath. While you compare two maps, the colours are off.
+          The same natural colours everywhere, from green valleys to rock summits. On the 2D map
+          they work over any surface; in 3D they use the LiDAR hillshade underneath. In 3D, LiDAR
+          relief itself is also tinted with these colours. While you compare two maps, the colours
+          are off.
         </p>
       </section>
 

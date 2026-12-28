@@ -5,30 +5,34 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
 **Live app:** https://gipfelblick.pages.dev
 
 - **2D map first**: pan and zoom freely over all of Bavaria, with sharp official WMS map tiles
-  (1024 px per 512 px tile) and 1,200 city labels like a common map app. Click a city to jump
-  there; labels that would overlap are left out.
+  (1024 px per 512 px tile) and 1,200 city labels like a common map app. Click a city label or
+  summit dot to open it as a named temporary pin; labels that would overlap are left out.
 - **3D toggle** when you want to tilt, spin and lift the land. The 3D land builds around the
-  middle of the 2D map and shows a wide window: 5, 8 or 12 km across. Double-click or double-tap
-  to zoom to a spot. A single click opens a spot card for that point. Hold the ground (mouse or
-  finger) to move the orbit point and the rendered area to that spot. Zooming never recenters the
-  land.
+  middle of the 2D map and shows a wide window: 5, 8 or 12 km across. Drag with one finger or
+  the left mouse button, or use W, A, S and D, to move the land; pinch or scroll to zoom; twist
+  with two fingers, right-drag or use the arrow keys to turn. Double-click or double-tap to zoom
+  to a spot. Click or hold the ground to open a spot card. LiDAR relief is tinted with natural
+  height colours over the official hillshade. The land is drawn as one mesh with one texture per
+  surface, so there are no tile seams. Zooming never moves the land.
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
   always there. Summit markers from OpenStreetMap appear only in close-up views.
 - **Compare**: pull a divider left or right to compare two map types of the same place side by
   side (for example LiDAR relief and aerial photo)
-- **Height colours**: one colour ramp with contour lines and height labels, as a layer you can
-  turn on or off over any surface on the 2D map, and on the 3D land (there the LiDAR hillshade
-  adds depth; turn the colours off to pick another 3D surface)
+- **Height colours**: one natural ramp from green valleys through meadow, warm earth and brown to
+  grey rock, with contour lines on the 2D map, as a layer you can turn on or off over any surface
+  on the 2D map, and on the 3D land (there the LiDAR hillshade adds depth; turn the colours off
+  to pick another 3D surface)
 - **Monuments**: one toggle shows official Bodendenkmäler (known archaeological sites, from the
   BLfD) and Naturdenkmäler (natural monuments, from the LfU) over every 2D map type, in Compare
   and on the 3D land, also over height colours. Red areas are Bodendenkmäler; yellow triangles are
   point Naturdenkmäler and yellow outlined areas are area Naturdenkmäler. The toggle is saved
   with your view settings.
-- **Spot cards**: a click on the 2D map or the 3D land drops a temporary pin and opens a card with
-  the official height, WGS84 and UTM coordinates, nearest place and, with Monuments on, the
-  official Boden- or Naturdenkmal record from the same WMS layers. The card does not change the
-  main pin; close the card to clear the temporary pin, and a map click never drops a permanent
-  pin.
+- **Temporary pins and spot cards**: a click, hold (long-press on touch) or right-click on the
+  2D map, a click or hold on the 3D land, a search result, a city or summit marker, or a tap on
+  the locator map drops a temporary pin and opens a card with the official height, WGS84 and UTM
+  coordinates, nearest place and, with Monuments on, the official Boden- or Naturdenkmal record
+  from the same WMS layers. There is no main pin on the map. Named pins keep their name while the
+  pin stays on the same spot. Close the card to clear the temporary pin.
 - **Target**: a crosshair in the middle of the 2D map or 3D land with a live card for the spot
   under it (height, coordinates, nearest place and monument info). It works while you pan the map
   or turn the 3D land; in 3D it stops the automatic spin so the centre stays still. Saved as
@@ -79,22 +83,18 @@ The static site goes to `dist/`.
 - A pin or spot-card height is a single 1-point helper request (about 1 s).
 - 3D loads only when you switch it on, around the middle of the 2D map, in three steps:
   - **First land**: a 17 × 17 coarse height grid plus the pin (290 points, one helper request)
-    and a quick 512 px base image of the surface that is shown (height colours are built locally
-    from official relief, with no image request). The land appears on screen as soon as these
-    two arrive, about half as long as waiting for the full grid.
-  - **Sharp tiles**: the aerial, LiDAR and historical images follow as sharp 1024 px tiles,
-    starting in the middle and moving outwards, so far tiles never delay the land you look at.
-    Larger screens use a 4 × 4 grid (4096 px across, about 2 m per pixel on 8 km), phones use
-    3 × 3 (3072 px across). Each tile is its own small mesh, so it appears the moment it arrives
-    and its texture upload does not stall the view. Other surfaces are fetched on demand when you
-    switch to them.
+    and a quick 512 px image of the surface that is shown (height colours are built locally from
+    official relief, with no image request). The land appears on screen as soon as these two
+    arrive, with no camera flight or rise animation.
+  - **Sharp texture**: the aerial, LiDAR and historical images follow as one sharp image, 2048 px
+    on desktops and tablets (about 4 m per pixel on 8 km) and 1536 px on phones. The single land
+    mesh swaps to the sharp texture in place, so there are no tile seams or z-fighting. Other
+    surfaces are fetched on demand when you switch to them.
   - **Fine heights**: the full 97 × 97 grid fills in with 500-point batches, 10 in flight,
     nearest the middle first. Coarse points are reused, so no spot is asked for twice. The land
-    is rebuilt in place at full detail without moving the camera, and sharp tiles stay as they
-    are.
+    is rebuilt in place at full detail without moving the camera or resetting the view.
   Each area covers 5 × 5 km (close), 8 × 8 km (balanced, default) or 12 × 12 km (wide) on the
-  same 97 × 97 grid. Hold the ground to move the orbit point and load the land around it;
-  zooming, double-clicking and single clicks never reload the land.
+  same 97 × 97 grid. Clicking, holding, double-clicking and zooming never reload the land.
 - Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid,
   the aerial, LiDAR and historical JPEGs (1536 px, or 1280 px on phones) for the 2D map and 3D
   land, and a height colour PNG built from the grid. On the 2D map these images sit under the

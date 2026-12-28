@@ -12,6 +12,10 @@ export interface SpotTarget {
   seedHeight?: number | null;
   /** Change this value to start a new reading of the same coordinates. */
   token?: string | number;
+  /** Name of the search result or landmark that owns this temporary pin. */
+  name?: string | null;
+  /** Short kind label for a named temporary pin (for example "Summit" or "Town"). */
+  detail?: string | null;
 }
 
 function makeInitialReport(target: SpotTarget, monuments: boolean): SpotReport {
@@ -19,6 +23,8 @@ function makeInitialReport(target: SpotTarget, monuments: boolean): SpotReport {
   return {
     lat: target.lat,
     lon: target.lon,
+    name: target.name ?? null,
+    detail: target.detail ?? null,
     height: hasSeed ? (target.seedHeight as number) : null,
     heightStatus: hasSeed ? 'ready' : 'loading',
     placeName: null,
@@ -47,6 +53,8 @@ export function useSpotReport(
   const zoom = target?.zoom;
   const seedHeight = target?.seedHeight;
   const token = target?.token;
+  const name = target?.name;
+  const detail = target?.detail;
 
   useEffect(() => {
     if (lat == null || lon == null || zoom == null) {
@@ -56,7 +64,7 @@ export function useSpotReport(
     const controller = new AbortController();
     const { signal } = controller;
     const hasSeed = typeof seedHeight === 'number' && Number.isFinite(seedHeight);
-    setReport(makeInitialReport({ lat, lon, zoom, seedHeight }, monuments));
+    setReport(makeInitialReport({ lat, lon, zoom, seedHeight, name, detail }, monuments));
 
     const patch = (fn: (prev: SpotReport) => SpotReport) => {
       setReport((prev) => {
@@ -122,7 +130,7 @@ export function useSpotReport(
       if (timer !== undefined) window.clearTimeout(timer);
       controller.abort();
     };
-  }, [lat, lon, zoom, seedHeight, token, monuments, networkDelay]);
+  }, [lat, lon, zoom, seedHeight, token, name, detail, monuments, networkDelay]);
 
   return report;
 }

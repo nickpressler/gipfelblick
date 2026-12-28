@@ -698,35 +698,6 @@
   background: #ece6da;
 }
 
-.gb-map-pin {
-  position: relative;
-  width: 34px;
-  height: 34px;
-  pointer-events: none;
-  filter: drop-shadow(0 3px 4px rgba(4, 20, 15, 0.35));
-}
-
-.gb-map-pin__pulse {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: rgba(217, 243, 107, 0.55);
-  animation: mapPulse 2.3s ease-out infinite;
-}
-
-.gb-map-pin__dot {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 17px;
-  height: 17px;
-  margin: -8.5px 0 0 -8.5px;
-  border-radius: 50%;
-  background: var(--lime);
-  border: 3px solid var(--ink);
-  box-shadow: 0 0 0 2px rgba(255, 253, 248, 0.9);
-}
-
 /* ——— Sidebar footer ——— */
 
 .sidebar-footer {

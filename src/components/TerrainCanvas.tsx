@@ -12,12 +12,12 @@ import { CircleAlert } from 'lucide-react';
 import type { ProbeInfo, TerrainPayload, TerrainSurface } from '../types';
 import { TerrainScene } from '../lib/threeScene';
 
+const PAN_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD']);
+
 export interface TerrainCanvasHandle {
   clearProbe(): void;
   /** Place the 3D probe card again after its content changed height. */
   refreshProbeLabel(): void;
-  /** Keep the camera where it is when the next terrain arrives (used after a click in 3D). */
-  keepViewOnNextTerrain(): void;
 }
 
 interface TerrainCanvasProps {
@@ -34,8 +34,9 @@ interface TerrainCanvasProps {
   resetSignal: number;
   probeLabelRef: RefObject<HTMLDivElement | null>;
   ariaLabel: string;
+  /** A temporary pin from search or the 2D map: put the 3D pin at this spot when the land is ready. */
+  externalSpot: { lat: number; lon: number; token: number | string } | null;
   onProbe(probe: ProbeInfo | null): void;
-  onRecenter(info: { lat: number; lon: number; height: number }): void;
   onOutsidePick(): void;
   onUserInteract(): void;
   onAzimuth(angle: number): void;
@@ -60,8 +61,8 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     resetSignal,
     probeLabelRef,
     ariaLabel,
+    externalSpot,
     onProbe,
-    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -76,12 +77,10 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   const viewportRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<TerrainScene | null>(null);
-  const keepNextRef = useRef(0);
   const [failed, setFailed] = useState(false);
 
   const callbacksRef = useRef({
     onProbe,
-    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -92,7 +91,6 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   });
   callbacksRef.current = {
     onProbe,
-    onRecenter,
     onOutsidePick,
     onUserInteract,
     onAzimuth,
@@ -130,9 +128,6 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     () => ({
       clearProbe: () => sceneRef.current?.clearProbe(),
       refreshProbeLabel: () => sceneRef.current?.refreshProbeLabel(),
-      keepViewOnNextTerrain: () => {
-        keepNextRef.current = performance.now();
-      },
     }),
     [],
   );
@@ -144,7 +139,6 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
     try {
       scene = new TerrainScene(mount, {
         onProbe: (probe) => callbacksRef.current.onProbe(probe),
-        onRecenter: (info) => callbacksRef.current.onRecenter(info),
         onOutsidePick: () => callbacksRef.current.onOutsidePick(),
         onUserInteract: () => callbacksRef.current.onUserInteract(),
         onAzimuth: (angle) => callbacksRef.current.onAzimuth(angle),
@@ -172,13 +166,51 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
 
   useEffect(() => {
     if (!terrain) return;
-    const stamped = keepNextRef.current;
-    keepNextRef.current = 0;
-    // Only honour the request for a moment, so an unrelated later load does not reuse it.
-    // A quiet update is a sharper version of the same land: keep the camera and the rise done.
-    const keepView = terrain.quiet === true || (stamped > 0 && performance.now() - stamped < 20000);
+    // A quiet update is a sharper version of the same land: keep the camera still.
+    const keepView = terrain.quiet === true;
     sceneRef.current?.setTerrain(terrain, keepView);
   }, [terrain]);
+
+  // WASD moves the land across the view, even when the 3D view does not have keyboard focus.
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const isTyping = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!PAN_KEYS.has(e.code)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTyping(e.target)) return;
+      if (document.querySelector('.modal-backdrop')) return;
+      e.preventDefault();
+      callbacksRef.current.onUserInteract();
+      scene.setPanKey(e.code, true);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!PAN_KEYS.has(e.code)) return;
+      scene.setPanKey(e.code, false);
+    };
+    const onBlur = () => scene.clearPanKeys();
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+      scene.clearPanKeys();
+    };
+  }, []);
+
+  // A temporary pin from search or the 2D map: mark the same spot on the 3D land.
+  useEffect(() => {
+    if (!externalSpot || !terrain) return;
+    sceneRef.current?.probeLatLon(externalSpot.lat, externalSpot.lon);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalSpot?.lat, externalSpot?.lon, externalSpot?.token, terrain, exaggeration]);
 
   useEffect(() => {
     if (textureRev > 0) sceneRef.current?.syncTextures();
@@ -209,7 +241,7 @@ export const TerrainCanvas = forwardRef<TerrainCanvasHandle, TerrainCanvasProps>
   }, [probeLabelRef]);
 
   useEffect(() => {
-    if (resetSignal > 0) sceneRef.current?.resetView(true);
+    if (resetSignal > 0) sceneRef.current?.resetView();
   }, [resetSignal]);
 
   useEffect(() => {

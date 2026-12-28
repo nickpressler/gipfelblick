@@ -52,7 +52,7 @@ function SpotMonument({ item }: { item: MonumentInfo }) {
  * is on and the spot lies on a protected site, the official Boden- or Naturdenkmal text.
  */
 export function SpotCard({ report, variant, onClose }: SpotCardProps) {
-  const title = variant === 'centre' ? 'Centre target' : 'Spot details';
+  const title = variant === 'centre' ? 'Centre target' : report.name || 'Spot details';
   const utm = lonLatToUtm32(report.lon, report.lat);
   const placeLabel = report.placeName
     ? `${report.placeName}${report.county && report.county !== report.placeName ? ` · ${report.county}` : ''}`
@@ -73,13 +73,16 @@ export function SpotCard({ report, variant, onClose }: SpotCardProps) {
       onWheel={(event) => event.stopPropagation()}
     >
       <div className="spot-card__head">
-        <span className="spot-card__kicker">{title}</span>
+        <span className="spot-card__kicker">{variant === 'centre' ? 'Centre target' : 'Temporary pin'}</span>
         {onClose && (
           <button type="button" className="spot-card__close" onClick={onClose} aria-label="Close spot details">
             <X size={13} aria-hidden="true" />
           </button>
         )}
       </div>
+
+      {report.name && <p className="spot-card__name">{report.name}</p>}
+      {report.detail && <p className="spot-card__detail">{report.detail}</p>}
 
       <div className="spot-card__height">
         {report.heightStatus === 'ready' ? (

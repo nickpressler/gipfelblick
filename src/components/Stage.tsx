@@ -75,6 +75,8 @@ interface StageProps {
   crosshair: boolean;
   /** Data for the temporary 2D spot pin or the 3D probe. */
   spotReport: SpotReport | null;
+  /** A temporary pin from search or the 2D map, placed on the 3D land when it is ready. */
+  externalSpot: { lat: number; lon: number; token: number | string } | null;
   /** Data for the spot under the centre target. */
   centreReport: SpotReport | null;
   monumentOverlay: HTMLCanvasElement | null;
@@ -127,7 +129,6 @@ interface StageProps {
   onMapPick(lat: number, lon: number, zoom: number): void;
   onSummitPick(summit: Summit): void;
   onCityPick(city: City): void;
-  on3dRecenter(info: { lat: number; lon: number; height: number }): void;
   onCompareOpen(): void;
   onCompareChange(next: CompareState): void;
   onCompareClose(): void;
@@ -161,6 +162,7 @@ export function Stage({
   monuments,
   crosshair,
   spotReport,
+  externalSpot,
   centreReport,
   monumentOverlay,
   area,
@@ -212,7 +214,6 @@ export function Stage({
   onMapPick,
   onSummitPick,
   onCityPick,
-  on3dRecenter,
   onCompareOpen,
   onCompareChange,
   onCompareClose,
@@ -285,7 +286,7 @@ export function Stage({
         <>
           <Mountain size={14} aria-hidden="true" />
           <span>
-            <strong>{formatMeters(shownHeight)}</strong> at pin
+            <strong>{formatMeters(shownHeight)}</strong> at centre
           </span>
         </>
       ) : heightPending ? (
@@ -330,7 +331,7 @@ export function Stage({
   const canvasLabel =
     status === 'loading' && !terrain
       ? `3D terrain viewer. Loading ${place.name}.`
-      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Hold the ground to move the orbit point and the rendered area there. Click the ground to read the height and site data of a spot. Drag or use arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the spot at the centre, and 0 resets the view.`;
+      : `3D terrain of ${place.name}, made from official Bavarian LiDAR heights. Drag with one finger or the left mouse button, or use W, A, S and D, to move the land. Pinch or scroll to zoom. Twist with two fingers, use the right mouse button or the arrow keys to turn, plus and minus to zoom, double-click the ground to zoom in on a spot, Enter reads the spot at the centre, and 0 resets the view. Hold or click the ground to open a temporary pin with the height and site data of that spot.`;
 
   const showStats = view3d && fresh && terrain != null;
   const showHint = !isMobileUi && showStats;
@@ -369,7 +370,6 @@ export function Stage({
       <div className={`map-layer ${isMap ? '' : 'is-hidden'}`} aria-hidden={!isMap}>
         <MapView
           active={isMap}
-          place={place}
           style={style}
           colors={colors}
           monuments={monuments}
@@ -409,11 +409,8 @@ export function Stage({
             resetSignal={resetSignal}
             probeLabelRef={probeTagRef}
             ariaLabel={canvasLabel}
+            externalSpot={externalSpot}
             onProbe={onProbe}
-            onRecenter={(info) => {
-              canvasRef.current?.keepViewOnNextTerrain();
-              on3dRecenter(info);
-            }}
             onOutsidePick={onOutsidePick}
             onUserInteract={onUserInteract}
             onAzimuth={setAzimuth}
@@ -768,7 +765,7 @@ export function Stage({
           {showHint && (
             <div className="stage-hint">
               <MousePointer2 size={14} aria-hidden="true" />
-              <span>Hold the ground to move the orbit point and area there · Click to read spot data · Drag to spin · Scroll to zoom in close · Double-click to zoom in</span>
+              <span>Drag or WASD to move · Right-drag or arrows to turn · Scroll to zoom in close · Hold or click to open a spot card · Double-click to zoom in</span>
             </div>
           )}
 

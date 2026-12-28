@@ -1,8 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { ProbeInfo, SurfaceStyle, TerrainPayload, TerrainSurface } from '../types';
-import { DETAIL_TILES } from './terrainArt';
-import { utm32ToLonLat } from './geo';
+import type { ProbeInfo, TerrainPayload, TerrainSurface } from '../types';
+import { lonLatToUtm32, utm32ToLonLat } from './geo';
 
 const WORLD = 10;
 const HALF = WORLD / 2;
@@ -13,18 +12,16 @@ const DEFAULT_THETA = 0.6;
 const DEFAULT_POLAR = 0.96;
 const MIN_POLAR = 0.24;
 const MAX_POLAR = 1.38;
-const MARKER_LIME = 0xd9f36b;
 const MARKER_CLAY = 0xffb26b;
-// Press and hold the ground to move the orbit point and the rendered area there.
+const TERRAIN_SURFACES: TerrainSurface[] = ['aerial', 'lidar', 'historic', 'heights'];
+// Press and hold the ground to select that spot and open its temporary pin card.
 const HOLD_MS = 520;
 const HOLD_SLOP = 8;
+// WASD moves the view across the land.
+const PAN_SPEED = 0.2;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
-}
-
-function easeOutCubic(t: number): number {
-  return 1 - Math.pow(1 - t, 3);
 }
 
 function easeInOutCubic(t: number): number {
@@ -36,8 +33,6 @@ export interface TerrainSceneCallbacks {
   onOutsidePick: () => void;
   onUserInteract: () => void;
   onAzimuth: (angleDeg: number) => void;
-  /** A click on the ground: move the rendered area to this spot. */
-  onRecenter?: (info: { lat: number; lon: number; height: number }) => void;
   /** Ground point under the centre of the view (for the centre target), or null when none. */
   onCenterSpot?: (info: { lat: number; lon: number; height: number } | null) => void;
 }
@@ -54,23 +49,8 @@ interface CameraFly {
   started: boolean;
 }
 
-interface RiseAnimation {
-  start: number;
-  duration: number;
-  fromScale: number;
-}
-
 interface ProbeState extends ProbeInfo {
   world: THREE.Vector3;
-}
-
-interface DetailEntry {
-  col: number;
-  row: number;
-  group: THREE.Group;
-  mesh: THREE.Mesh;
-  texture: THREE.CanvasTexture;
-  material: THREE.MeshBasicMaterial | THREE.MeshStandardMaterial;
 }
 
 function makePin(color: number, stemHeight: number): THREE.Group {
@@ -124,8 +104,7 @@ export class TerrainScene {
   private topGeometry: THREE.BufferGeometry | null = null;
   private wallGeometry: THREE.BufferGeometry | null = null;
 
-  private materialAerial: THREE.MeshBasicMaterial;
-  private materialShaded: THREE.MeshStandardMaterial;
+  private materialTop: THREE.MeshBasicMaterial;
   private monumentMaterial: THREE.MeshBasicMaterial;
   private monumentTexture: THREE.CanvasTexture | null = null;
   private monumentCanvas: HTMLCanvasElement | null = null;
@@ -135,8 +114,6 @@ export class TerrainScene {
   private shadowMaterial: THREE.ShadowMaterial;
 
   private textures: Partial<Record<TerrainSurface, THREE.CanvasTexture>> = {};
-  private detailEntries: Partial<Record<SurfaceStyle, DetailEntry[]>> = {};
-  private shownStyle: TerrainSurface | null = null;
   private style: TerrainSurface = 'aerial';
   private payload: TerrainPayload | null = null;
   private exaggeration = 1;
@@ -144,7 +121,6 @@ export class TerrainScene {
   private worldYMax = 0;
   private fitDistance = 30;
 
-  private focusMarker: THREE.Group;
   private probeMarker: THREE.Group;
   private probeData: ProbeState | null = null;
   private probeLabelEl: HTMLElement | null = null;
@@ -162,7 +138,7 @@ export class TerrainScene {
   private raf = 0;
   private lastTime = 0;
   private cameraFly: CameraFly | null = null;
-  private rise: RiseAnimation | null = null;
+  private panKeys = new Set<string>();
   private pointerDown: { x: number; y: number; t: number; id: number } | null = null;
   private lastClick: { x: number; y: number; t: number } | null = null;
   private holdTimer: number | null = null;
@@ -206,7 +182,13 @@ export class TerrainScene {
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.075;
-    this.controls.enablePan = false;
+    // Move the map: one finger or a left-mouse drag pans, two fingers or the wheel zoom.
+    // Right-mouse drag and the arrow keys turn and tilt the land.
+    this.controls.enablePan = true;
+    this.controls.screenSpacePanning = false;
+    this.controls.panSpeed = 0.9;
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
     this.controls.rotateSpeed = 0.62;
     this.controls.zoomSpeed = 0.82;
     // Zoom towards the pointer and allow close-ups, so small earthworks can fill the view.
@@ -237,12 +219,9 @@ export class TerrainScene {
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    this.materialAerial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    this.materialShaded = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.96,
-      metalness: 0,
-    });
+    // The hillshade and natural height colours are baked into each surface texture, so the
+    // land is drawn unlit: it stays crisp and matches the 2D map exactly.
+    this.materialTop = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     // A transparent layer that follows the land surface: official monument overlays sit just
     // above the base texture and the sharp tiles, without changing either of them.
     this.monumentMaterial = new THREE.MeshBasicMaterial({
@@ -280,10 +259,6 @@ export class TerrainScene {
     this.plinthMesh.receiveShadow = true;
     this.modelGroup.add(this.plinthMesh);
 
-    this.focusMarker = makePin(MARKER_LIME, 0.5);
-    this.focusMarker.visible = false;
-    this.scene.add(this.focusMarker);
-
     this.probeMarker = makePin(MARKER_CLAY, 0.24);
     this.probeMarker.visible = false;
     this.scene.add(this.probeMarker);
@@ -309,9 +284,8 @@ export class TerrainScene {
     const prev = this.payload;
     const hadTerrain = !!prev;
     const samePlace = hadTerrain && prev?.placeKey === payload.placeKey;
-    // A quiet update is the same land with finer heights: keep the sharp tile textures.
-    const quietRefine =
-      hadTerrain && samePlace && keepView && payload.quiet === true && prev?.details === payload.details;
+    // A quiet update is the same land with finer heights: keep the camera still.
+    const quietRefine = hadTerrain && samePlace && keepView && payload.quiet === true;
     this.payload = payload;
     this.cancelHold();
 
@@ -320,7 +294,7 @@ export class TerrainScene {
     this.centerProbeArmed = this.centerProbeEnabled;
     this.clearMeshes();
     if (quietRefine) {
-      for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
+      for (const style of TERRAIN_SURFACES) {
         const canvas = payload.textures[style];
         const existing = this.textures[style];
         if (!canvas) {
@@ -336,9 +310,8 @@ export class TerrainScene {
         }
       }
     } else {
-      this.clearDetails();
       this.disposeTextures();
-      for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
+      for (const style of TERRAIN_SURFACES) {
         const canvas = payload.textures[style];
         if (canvas) this.textures[style] = this.createTexture(canvas);
       }
@@ -347,36 +320,11 @@ export class TerrainScene {
     this.updateHeightScale();
     this.buildTopAndWalls();
     this.applyMaterial();
-    if (quietRefine) {
-      for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
-        const list = this.detailEntries[style];
-        if (list) for (const entry of list) this.updateTileGeometry(entry, entry.col, entry.row);
-      }
-    }
-    this.syncDetail();
-    this.updateFocusMarker();
-    this.focusMarker.visible = false;
     this.renderer.shadowMap.needsUpdate = true;
 
-    if (keepView && hadTerrain) {
-      // The land moved under the camera after a click: show it at once, without the rise.
-      this.modelGroup.scale.y = 1;
-      this.rise = null;
-    } else {
-      this.modelGroup.scale.y = 0.42;
-      this.rise = {
-        start: performance.now() + (this.reducedMotion ? 0 : 180),
-        duration: this.reducedMotion ? 40 : 780,
-        fromScale: 0.42,
-      };
-    }
-
+    // Show the new land at once: no rise or camera flight between the user and the map.
     const mode: FitMode = !hadTerrain ? 'initial' : keepView ? 'keep' : samePlace ? 'preserve' : 'reset';
-    this.fitCamera(mode, hadTerrain && !this.reducedMotion && mode !== 'keep');
-    if (keepView && hadTerrain) {
-      this.focusMarker.visible = true;
-      this.updateFocusMarker();
-    }
+    this.fitCamera(mode);
     this.dirty = true;
   }
 
@@ -384,7 +332,6 @@ export class TerrainScene {
     if (this.style === style) return;
     this.style = style;
     this.applyMaterial();
-    this.syncDetail();
   }
 
   /** Show or hide the monument overlay, and use a new overlay image when the area changed. */
@@ -408,10 +355,10 @@ export class TerrainScene {
     const payload = this.payload;
     if (!payload) return;
     let changed = false;
-    for (const style of ['aerial', 'lidar', 'historic', 'heights'] as TerrainSurface[]) {
+    for (const style of TERRAIN_SURFACES) {
       const canvas = payload.textures[style];
       if (!canvas) continue;
-            const existing = this.textures[style];
+      const existing = this.textures[style];
       if (existing && existing.image === canvas) continue;
 
       existing?.dispose();
@@ -419,7 +366,6 @@ export class TerrainScene {
       changed = true;
     }
     if (changed) this.applyMaterial();
-    this.syncDetail();
   }
 
   setExaggeration(value: number): void {
@@ -432,17 +378,9 @@ export class TerrainScene {
     this.updateHeightScale();
     this.buildTopAndWalls();
     this.applyMaterial();
-    this.updateFocusMarker();
-    this.focusMarker.visible = false;
     this.renderer.shadowMap.needsUpdate = true;
-
-    this.modelGroup.scale.y = 0.7;
-    this.rise = {
-      start: performance.now() + 20,
-      duration: this.reducedMotion ? 40 : 460,
-      fromScale: 0.7,
-    };
-    this.fitCamera('preserve', !this.reducedMotion);
+    this.fitCamera('preserve');
+    this.dirty = true;
   }
 
   setSpin(spin: boolean): void {
@@ -456,7 +394,7 @@ export class TerrainScene {
     if (Math.abs(this.reserveRightPx - px) < 1) return;
     this.reserveRightPx = px;
     this.applyViewOffset();
-    if (this.payload) this.fitCamera('preserve', false);
+    if (this.payload) this.fitCamera('preserve');
     this.dirty = true;
   }
 
@@ -485,9 +423,44 @@ export class TerrainScene {
     this.dirty = true;
   }
 
-  resetView(animated = true): void {
+  resetView(): void {
     if (!this.payload) return;
-    this.fitCamera('reset', animated && !this.reducedMotion);
+    this.fitCamera('reset');
+  }
+
+  /** WASD keys: move the view across the land (one key state per code). */
+  setPanKey(code: string, down: boolean): void {
+    if (down) this.panKeys.add(code);
+    else this.panKeys.delete(code);
+  }
+
+  clearPanKeys(): void {
+    this.panKeys.clear();
+  }
+
+  /** Put the temporary probe pin at a known coordinate on the loaded land (search results). */
+  probeLatLon(lat: number, lon: number): boolean {
+    if (!this.payload || !this.topMesh) return false;
+    const d = this.payload.heights;
+    const utm = lonLatToUtm32(lon, lat);
+    const x = -HALF + ((utm.e - d.bounds.minE) / d.bounds.areaMeters) * WORLD;
+    const z = -HALF + ((d.bounds.maxN - utm.n) / d.bounds.areaMeters) * WORLD;
+    if (Math.abs(x) > HALF || Math.abs(z) > HALF) return false;
+    if (!this.sampleValidityAtWorld(x, z)) return false;
+    const sample = this.sampleHeightAtWorld(x, z);
+    const y = sample.worldY + 0.03;
+    this.probeMarker.position.set(x, y, z);
+    this.probeMarker.visible = true;
+    this.probeData = {
+      height: sample.meters,
+      lat,
+      lon,
+      world: new THREE.Vector3(x, y, z),
+    };
+    this.callbacks.onProbe({ height: sample.meters, lat, lon });
+    this.updateProbeLabelPosition();
+    this.dirty = true;
+    return true;
   }
 
   rotateBy(radians: number): void {
@@ -509,7 +482,7 @@ export class TerrainScene {
   }
 
   probeCenter(): void {
-    if (!this.payload || this.rise) return;
+    if (!this.payload) return;
     this.raycaster.setFromCamera(this.ndc.set(0, 0), this.camera);
     this.pickFromRay();
   }
@@ -530,7 +503,6 @@ export class TerrainScene {
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
     this.clearMeshes();
-    this.clearDetails();
     this.disposeTextures();
     this.monumentTexture?.dispose();
     this.monumentTexture = null;
@@ -542,8 +514,7 @@ export class TerrainScene {
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else if (mat) mat.dispose();
     });
-    this.materialAerial.dispose();
-    this.materialShaded.dispose();
+    this.materialTop.dispose();
     this.monumentMaterial.dispose();
     this.hemiLight.dispose();
     this.dirLight.dispose();
@@ -599,162 +570,6 @@ export class TerrainScene {
     this.wallGeometry = null;
   }
 
-  // ——— Sharp tile overlays ———
-
-  /** Drop every sharp tile mesh and its texture (used when the land itself changes). */
-  private clearDetails(): void {
-    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
-      const list = this.detailEntries[style];
-      if (!list) continue;
-      for (const entry of list) {
-        this.modelGroup.remove(entry.group);
-        entry.mesh.geometry.dispose();
-        entry.material.dispose();
-        entry.texture.dispose();
-      }
-      delete this.detailEntries[style];
-    }
-  }
-
-  private syncDetailVisibility(): void {
-    const shown =
-      this.shownStyle === 'aerial' || this.shownStyle === 'lidar' || this.shownStyle === 'historic'
-        ? this.shownStyle
-        : null;
-    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
-      const list = this.detailEntries[style];
-      if (!list) continue;
-      const visible = style === shown;
-      for (const entry of list) entry.group.visible = visible;
-    }
-  }
-
-  /** Build the patch of land under one sharp tile from the current height grid. */
-  private updateTileGeometry(entry: DetailEntry, col: number, row: number): void {
-    const payload = this.payload;
-    if (!payload) return;
-    const { heights } = payload;
-    const n = heights.n;
-    const last = n - 1;
-    // Coarse and full grids can differ in size: take the grid span of this tile by rounding,
-    // so the patch always covers the whole tile even when the grid does not divide evenly.
-    const c0 = Math.round((col * last) / DETAIL_TILES);
-    const c1 = Math.round(((col + 1) * last) / DETAIL_TILES);
-    const r0 = Math.round((row * last) / DETAIL_TILES);
-    const r1 = Math.round(((row + 1) * last) / DETAIL_TILES);
-    const segC = c1 - c0;
-    const segR = r1 - r0;
-    const side = segC + 1;
-    const rows = segR + 1;
-    const stepWorld = WORLD / last;
-    const grid = heights.grid;
-    const minH = heights.min;
-    const hs = this.heightScale;
-    const positions = new Float32Array(side * rows * 3);
-    const normals = new Float32Array(side * rows * 3);
-    const uvs = new Float32Array(side * rows * 2);
-    for (let r = 0; r < rows; r++) {
-      const gr = r0 + r;
-      for (let c = 0; c < side; c++) {
-        const gc = c0 + c;
-        const k = gr * n + gc;
-        const p = (r * side + c) * 3;
-        positions[p] = -HALF + gc * stepWorld;
-        positions[p + 1] = (grid[k] - minH) * hs;
-        positions[p + 2] = -HALF + gr * stepWorld;
-        // Same smooth normal as the full land, so tile edges show no shading seam.
-        const gcL = Math.max(gc - 1, 0);
-        const gcR = Math.min(gc + 1, last);
-        const grU = Math.max(gr - 1, 0);
-        const grD = Math.min(gr + 1, last);
-        const dyx = ((grid[gr * n + gcR] - grid[gr * n + gcL]) * hs) / ((gcR - gcL) * stepWorld);
-        const dyz = ((grid[grD * n + gc] - grid[grU * n + gc]) * hs) / ((grD - grU) * stepWorld);
-        const inv = 1 / Math.sqrt(dyx * dyx + 1 + dyz * dyz);
-        normals[p] = -dyx * inv;
-        normals[p + 1] = inv;
-        normals[p + 2] = -dyz * inv;
-        const u = (r * side + c) * 2;
-        uvs[u] = c / segC;
-        uvs[u + 1] = 1 - r / segR;
-      }
-    }
-    const indices = new Uint32Array(segC * segR * 6);
-    let ptr = 0;
-    for (let r = 0; r < segR; r++) {
-      for (let c = 0; c < segC; c++) {
-        const a = r * side + c;
-        const b = a + 1;
-        const d = a + side;
-        const e = d + 1;
-        indices[ptr++] = a;
-        indices[ptr++] = d;
-        indices[ptr++] = b;
-        indices[ptr++] = b;
-        indices[ptr++] = d;
-        indices[ptr++] = e;
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
-    geo.computeBoundingSphere();
-    entry.mesh.geometry.dispose();
-    entry.mesh.geometry = geo;
-  }
-
-  /** Add sharp tiles that arrived since the last check, and show only the active surface's tiles. */
-  private syncDetail(): void {
-    const payload = this.payload;
-    if (!payload) return;
-    for (const style of ['aerial', 'lidar', 'historic'] as SurfaceStyle[]) {
-      const detail = payload.details?.[style];
-      if (!detail) continue;
-      let list = this.detailEntries[style];
-      if (!list) {
-        list = [];
-        this.detailEntries[style] = list;
-      }
-      const has = new Set(list.map((e) => `${e.col}:${e.row}`));
-      for (const tile of detail.tiles) {
-        const key = `${tile.col}:${tile.row}`;
-        if (has.has(key)) continue;
-        has.add(key);
-        const texture = this.createTexture(tile.canvas);
-        const material =
-          style === 'lidar'
-            ? new THREE.MeshStandardMaterial({
-                map: texture,
-                roughness: 0.96,
-                metalness: 0,
-                polygonOffset: true,
-                polygonOffsetFactor: -2,
-                polygonOffsetUnits: -2,
-              })
-            : new THREE.MeshBasicMaterial({
-                map: texture,
-                toneMapped: false,
-                polygonOffset: true,
-                polygonOffsetFactor: -2,
-                polygonOffsetUnits: -2,
-              });
-        const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        const group = new THREE.Group();
-        group.visible = false;
-        group.add(mesh);
-        this.modelGroup.add(group);
-        const entry: DetailEntry = { col: tile.col, row: tile.row, group, mesh, texture, material };
-        this.updateTileGeometry(entry, tile.col, tile.row);
-        list.push(entry);
-      }
-    }
-    this.syncDetailVisibility();
-    this.dirty = true;
-  }
-
   private buildTopAndWalls(): void {
     const payload = this.payload;
     if (!payload) return;
@@ -808,9 +623,7 @@ export class TerrainScene {
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     this.topGeometry = geo;
-    this.topMesh = new THREE.Mesh(geo, this.materialAerial);
-    this.topMesh.castShadow = true;
-    this.topMesh.receiveShadow = true;
+    this.topMesh = new THREE.Mesh(geo, this.materialTop);
     this.topMesh.frustumCulled = false;
     this.modelGroup.add(this.topMesh);
 
@@ -881,42 +694,20 @@ export class TerrainScene {
   }
 
   private applyMaterial(): void {
-    if (!this.topMesh) {
-      this.shownStyle = null;
-      return;
-    }
+    if (!this.topMesh) return;
     const requested = this.style;
     const style: TerrainSurface = this.textures[requested]
       ? requested
       : this.textures.heights
         ? 'heights'
         : requested;
-
-    if (style === 'aerial' || style === 'historic') {
-      const tex = this.textures[style];
-      if (!tex) {
-        this.shownStyle = null;
-        return;
-      }
-      if (this.materialAerial.map !== tex) {
-        this.materialAerial.map = tex;
-        this.materialAerial.needsUpdate = true;
-      }
-      this.topMesh.material = this.materialAerial;
-    } else {
-      const tex = this.textures[style] ?? this.textures.heights;
-      if (!tex) {
-        this.shownStyle = null;
-        return;
-      }
-      if (this.materialShaded.map !== tex) {
-        this.materialShaded.map = tex;
-        this.materialShaded.needsUpdate = true;
-      }
-      this.topMesh.material = this.materialShaded;
+    const tex = this.textures[style] ?? this.textures.heights;
+    if (!tex) return;
+    if (this.materialTop.map !== tex) {
+      this.materialTop.map = tex;
+      this.materialTop.needsUpdate = true;
     }
-    this.shownStyle = style;
-    this.syncDetailVisibility();
+    this.topMesh.material = this.materialTop;
     this.dirty = true;
   }
 
@@ -970,19 +761,6 @@ export class TerrainScene {
     return top + (bottom - top) * fy >= 0.5;
   }
 
-  private updateFocusMarker(): void {
-    if (!this.payload) {
-      this.focusMarker.visible = false;
-      return;
-    }
-    const d = this.payload.heights;
-    const fx = (d.pinUtmE - d.bounds.minE) / d.bounds.areaMeters;
-    const fz = (d.bounds.maxN - d.pinUtmN) / d.bounds.areaMeters;
-    const x = -HALF + clamp(fx, 0.015, 0.985) * WORLD;
-    const z = -HALF + clamp(fz, 0.015, 0.985) * WORLD;
-    this.focusMarker.position.set(x, this.surfaceY(x, z) + 0.02, z);
-  }
-
   // ——— Camera ———
 
   private applyViewOffset(): void {
@@ -1012,7 +790,7 @@ export class TerrainScene {
     return { distance, targetY };
   }
 
-  private fitCamera(mode: FitMode, animated: boolean): void {
+  private fitCamera(mode: FitMode): void {
     if (!this.payload) return;
     const { distance, targetY } = this.computeFit();
     let theta = DEFAULT_THETA;
@@ -1027,8 +805,7 @@ export class TerrainScene {
       theta = current.theta;
       phi = clamp(current.phi, MIN_POLAR, MAX_POLAR);
       if (mode === 'keep') {
-        // The clicked spot is now the middle of the rendered land: orbit around it and keep
-        // the same distance, so the view does not jump when the new area arrives.
+        // Same land with finer heights: keep the view distance and angle.
         keptRadius = current.radius;
         keptTargetY = this.sampleHeightAtWorld(0, 0).worldY + 0.03;
       }
@@ -1049,23 +826,12 @@ export class TerrainScene {
     this.controls.minDistance = Math.max(1.8, distance * 0.065);
     this.controls.maxDistance = distance * 1.75;
 
-    if (animated && !this.reducedMotion) {
-      this.cameraFly = {
-        fromPos: this.camera.position.clone(),
-        toPos,
-        fromTarget: this.controls.target.clone(),
-        toTarget: target,
-        start: 0,
-        duration: 760,
-        started: false,
-      };
-    } else {
-      this.cameraFly = null;
-      this.camera.position.copy(toPos);
-      this.controls.target.copy(target);
-      this.camera.lookAt(target);
-      this.controls.update();
-    }
+    // Show the new view at once, with no camera flight to wait through.
+    this.cameraFly = null;
+    this.camera.position.copy(toPos);
+    this.controls.target.copy(target);
+    this.camera.lookAt(target);
+    this.controls.update();
     this.dirty = true;
   }
 
@@ -1074,7 +840,7 @@ export class TerrainScene {
    * Used when a spot is double-clicked. A second double-click moves in again.
    */
   private focusAtClient(clientX: number, clientY: number): void {
-    if (!this.payload || !this.topMesh || this.rise) return;
+    if (!this.payload || !this.topMesh) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -1204,7 +970,7 @@ export class TerrainScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.applyViewOffset();
-    if (this.payload) this.fitCamera('preserve', false);
+    if (this.payload) this.fitCamera('preserve');
     this.dirty = true;
   }
 
@@ -1217,10 +983,6 @@ export class TerrainScene {
     if (this.probeMarker.visible) {
       const d = cam.distanceTo(this.probeMarker.position);
       this.probeMarker.scale.setScalar(clamp(d * 0.05, 0.12, 1));
-    }
-    if (this.focusMarker.visible) {
-      const d = cam.distanceTo(this.focusMarker.position);
-      this.focusMarker.scale.setScalar(clamp(d * 0.045, 0.15, 1));
     }
   }
 
@@ -1237,7 +999,7 @@ export class TerrainScene {
   }
 
   private pickAtClient(clientX: number, clientY: number): void {
-    if (!this.payload || this.rise || this.cameraFly) return;
+    if (!this.payload || this.cameraFly) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const x = ((clientX - rect.left) / rect.width) * 2 - 1;
@@ -1289,7 +1051,7 @@ export class TerrainScene {
   private updateProbeLabelPosition(): void {
     const el = this.probeLabelEl;
     if (!el) return;
-    if (!this.probeData || this.rise) {
+    if (!this.probeData) {
       el.style.opacity = '0';
       el.style.visibility = 'hidden';
       return;
@@ -1328,7 +1090,7 @@ export class TerrainScene {
     if (!this.centerProbeEnabled) return;
     if (!force && time - this.centerProbeAt < 130) return;
     this.centerProbeAt = time;
-    if (!this.payload || !this.topMesh || this.rise || this.cameraFly) return;
+    if (!this.payload || !this.topMesh || this.cameraFly) return;
     this.raycaster.setFromCamera(this.ndc.set(0, 0), this.camera);
     const hits = this.raycaster.intersectObject(this.topMesh, false);
     if (hits.length === 0) {
@@ -1420,7 +1182,7 @@ export class TerrainScene {
     const held = this.holdFired && down?.id === e.pointerId;
     this.pointerDown = null;
     this.holdFired = false;
-    // A hold already moved the orbit point; do not read it as a click too.
+    // A hold already selected the spot; do not read it as a click too.
     if (held) return;
     if (!down || down.id !== e.pointerId || e.button !== 0) return;
     const dx = e.clientX - down.x;
@@ -1444,32 +1206,15 @@ export class TerrainScene {
   };
 
   /**
-   * A press and hold on the ground: mark the spot, move the orbit point there and keep the view
-   * direction. The rendered land is then loaded around this spot.
+   * A press and hold on the ground selects that spot: a temporary pin marks it and its spot
+   * card opens with the height, nearest place and site data. The view stays where it is.
    */
   private fireHold(clientX: number, clientY: number): void {
     if (this.disposed || !this.payload) return;
     this.holdFired = true;
     this.lastClick = null;
     this.cancelFly();
-    if (this.rise) return;
     this.pickAtClient(clientX, clientY);
-    const probe = this.probeData;
-    if (!probe) return;
-    this.holdFired = true;
-    const target = this.controls.target;
-    const dx = probe.world.x - target.x;
-    const dy = probe.world.y - target.y;
-    const dz = probe.world.z - target.z;
-    target.set(probe.world.x, probe.world.y, probe.world.z);
-    this.camera.position.x += dx;
-    this.camera.position.y += dy;
-    this.camera.position.z += dz;
-    this.camera.lookAt(target);
-    this.controls.update();
-    this.dirty = true;
-    this.callbacks.onUserInteract();
-    this.callbacks.onRecenter?.({ lat: probe.lat, lon: probe.lon, height: probe.height });
   }
 
   private cancelHold(): void {
@@ -1496,6 +1241,37 @@ export class TerrainScene {
   private onControlsChange = (): void => {
     this.dirty = true;
   };
+
+  /** Move the camera and orbit centre over the land with the WASD keys. */
+  private applyPan(dt: number): void {
+    if (!this.payload || this.panKeys.size === 0) return;
+    const forwardX = this.controls.target.x - this.camera.position.x;
+    const forwardZ = this.controls.target.z - this.camera.position.z;
+    const len = Math.hypot(forwardX, forwardZ);
+    if (len < 1e-4) return;
+    const fx = forwardX / len;
+    const fz = forwardZ / len;
+    // Right vector on the ground plane.
+    const rx = -fz;
+    const rz = fx;
+    let moveRight = 0;
+    let moveForward = 0;
+    if (this.panKeys.has('KeyW')) moveForward += 1;
+    if (this.panKeys.has('KeyS')) moveForward -= 1;
+    if (this.panKeys.has('KeyD')) moveRight += 1;
+    if (this.panKeys.has('KeyA')) moveRight -= 1;
+    if (moveRight === 0 && moveForward === 0) return;
+    const mag = Math.hypot(moveRight, moveForward);
+    const distance = this.camera.position.distanceTo(this.controls.target);
+    const step = (clamp(distance * PAN_SPEED, 0.4, 8) * dt) / mag;
+    const dx = (fx * moveForward + rx * moveRight) * step;
+    const dz = (fz * moveForward + rz * moveRight) * step;
+    this.controls.target.x += dx;
+    this.controls.target.z += dz;
+    this.camera.position.x += dx;
+    this.camera.position.z += dz;
+    this.dirty = true;
+  }
 
   // ——— Frame loop ———
 
@@ -1531,24 +1307,8 @@ export class TerrainScene {
       if (this.keepCameraClear()) needs = true;
     }
 
-    if (this.rise) {
-      const t = clamp((time - this.rise.start) / this.rise.duration, 0, 1);
-      const e = easeOutCubic(t);
-      this.modelGroup.scale.y = this.rise.fromScale + (1 - this.rise.fromScale) * e;
-      this.renderer.shadowMap.needsUpdate = true;
-      needs = true;
-      if (t >= 1) {
-        this.modelGroup.scale.y = 1;
-        this.rise = null;
-        if (this.payload) {
-          this.focusMarker.visible = true;
-          this.updateFocusMarker();
-        }
-        this.dirty = true;
-      }
-    }
-
     if (!flyActive) {
+      if (this.payload && this.panKeys.size > 0) this.applyPan(dt);
       const changed = this.controls.update(dt);
       if (changed) needs = true;
       if (this.payload && this.keepCameraClear()) needs = true;

@@ -4,7 +4,7 @@ import { Map as MapLibreMap, Marker, NavigationControl, Popup, setWorkerUrl, typ
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { CircleAlert, GripVertical } from 'lucide-react';
-import type { CompareState, OverlayInfo, Place, SpotReport, SurfaceStyle } from '../types';
+import type { CompareState, OverlayInfo, SpotReport, SurfaceStyle } from '../types';
 import { STYLE_META } from '../types';
 import { SpotCard } from './SpotCard';
 import { CITIES, CITY_MIN_ZOOM, type City } from '../data/cities';
@@ -54,7 +54,6 @@ export interface InitialMapView {
 interface MapViewProps {
   /** False while the 3D view is showing; the map keeps its state and pauses its work. */
   active: boolean;
-  place: Place;
   style: SurfaceStyle;
   /** Height colours layer on top of the chosen surface. */
   colors: boolean;
@@ -283,26 +282,15 @@ function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-function makePinElement(): HTMLDivElement {
-  const pinEl = document.createElement('div');
-  pinEl.className = 'map-pin';
-  pinEl.setAttribute('aria-hidden', 'true');
-  const pulse = document.createElement('span');
-  pulse.className = 'map-pin__pulse';
-  const dot = document.createElement('span');
-  dot.className = 'map-pin__dot';
-  pinEl.append(pulse, dot);
-  return pinEl;
-}
-
 /**
  * The main 2D map: official WMS imagery you can pan and zoom freely across Bavaria, city
  * and summit markers, the optional height colour overlay, the measure line or area, and a
  * split view that compares two surfaces with a divider you can pull left and right.
+ * Clicking, holding or right-clicking the map drops a temporary pin with spot details; no
+ * main pin is shown.
  */
 export function MapView({
   active,
-  place,
   style,
   colors,
   monuments,
@@ -330,8 +318,6 @@ export function MapView({
   const compareContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const compareMapRef = useRef<MapLibreMap | null>(null);
-  const pinRef = useRef<Marker | null>(null);
-  const comparePinRef = useRef<Marker | null>(null);
   const spotPopupRef = useRef<Popup | null>(null);
   const spotPinMarkerRef = useRef<Marker | null>(null);
   // One element holds the React popup card and is moved with the temporary spot marker.
@@ -410,10 +396,8 @@ export function MapView({
   measurePointsRef.current = measurePoints;
 
   const initialRef = useRef(initialView);
-  const placeRef = useRef(place);
-  placeRef.current = place;
 
-  // Mount once: create the map, pin, overlay, marker and measure logic.
+  // Mount once: create the map, overlay, marker and measure logic.
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -935,8 +919,6 @@ export function MapView({
     const destroyCompare = () => {
       clearMarkers(compareSummitMarkersRef);
       clearMarkers(compareCityMarkersRef);
-      comparePinRef.current?.remove();
-      comparePinRef.current = null;
       compareReadyRef.current = false;
       if (compareMapRef.current) {
         compareMapRef.current.remove();
@@ -983,9 +965,6 @@ export function MapView({
               bearing: map.getBearing(),
               pitch: map.getPitch(),
             });
-            comparePinRef.current = new Marker({ element: makePinElement(), anchor: 'center' })
-              .setLngLat([placeRef.current.lon, placeRef.current.lat])
-              .addTo(cm);
             refreshMeasure();
             void refreshSummits();
             refreshCities();
@@ -1039,6 +1018,15 @@ export function MapView({
       if (target instanceof Element && target.closest('.spot-popup-anchor')) return;
       current.onPick(event.lngLat.lat, event.lngLat.lng, map.getZoom());
     });
+    // A long-press on a touch screen or a right-click on a desktop drops a temporary pin.
+    map.on('contextmenu', (event) => {
+      const current = propsRef.current;
+      event.preventDefault();
+      if (current.measureActive) return;
+      const target = event.originalEvent?.target;
+      if (target instanceof Element && target.closest('.spot-popup-anchor')) return;
+      current.onPick(event.lngLat.lat, event.lngLat.lng, map.getZoom());
+    });
     map.on('move', () => {
       syncCompareFromMain();
     });
@@ -1047,12 +1035,6 @@ export function MapView({
       scheduleRefresh();
     });
     map.on('zoom', () => syncHist());
-
-    // Pin marker follows the selected place.
-    const marker = new Marker({ element: makePinElement(), anchor: 'center' })
-      .setLngLat([placeRef.current.lon, placeRef.current.lat])
-      .addTo(map);
-    pinRef.current = marker;
 
     const observer = new ResizeObserver(() => {
       map.resize();
@@ -1084,7 +1066,6 @@ export function MapView({
       overlayCacheRef.current.clear();
       container.classList.remove('is-measuring');
       apiRef.current = null;
-      pinRef.current = null;
       mapRef.current = null;
       styleReadyRef.current = false;
       overlayLayerRef.current = false;
@@ -1245,13 +1226,7 @@ export function MapView({
     }
   }, [flyRequest]);
 
-  // Move the pin when the place changes.
-  useEffect(() => {
-    pinRef.current?.setLngLat([place.lon, place.lat]);
-    comparePinRef.current?.setLngLat([place.lon, place.lat]);
-  }, [place.lat, place.lon]);
-
-  // Temporary spot pin and info popup for a map click. The Popup keeps the card on its spot
+  // Temporary spot pin and info popup for a map click, hold, search result or landmark. The Popup keeps the card on its spot
   // while the map moves, and picks the side with room so it stays inside the view.
   useEffect(() => {
     const map = mapRef.current;
@@ -1344,7 +1319,7 @@ export function MapView({
         ref={containerRef}
         className="map-view__canvas"
         role="application"
-        aria-label={`Map of Bavaria with a pin at ${place.name}. Drag to move, scroll or pinch to zoom, and click the map to read the height and site data of a spot.`}
+        aria-label="Map of Bavaria. Drag to move, scroll or pinch to zoom. Click, hold or right-click the map to read the height and site data of a spot."
       />
       <div
         ref={compareContainerRef}

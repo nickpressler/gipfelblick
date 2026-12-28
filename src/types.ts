@@ -81,7 +81,7 @@ export const STYLE_META: Record<SurfaceStyle, { label: string; short: string; bl
 export const COLORS_META = {
   label: 'Height colours',
   short: 'Colours',
-  blurb: 'Colour scale and contour lines over any map',
+  blurb: 'Natural colours from green valleys to rock summits, with contour lines over any map',
 };
 
 export const MONUMENTS_META = {
@@ -142,26 +142,11 @@ export interface TerrainPayload {
   area: AreaPreset;
   heights: HeightGridData;
   textures: TerrainTextures;
-  /** Sharp tiles per photo surface, shown from the middle outwards over the quick base image. */
-  details?: Partial<Record<SurfaceStyle, SurfaceDetail>>;
   /** Surfaces whose image service failed for this view, so we do not retry in a loop. */
   surfaceFailed?: Partial<Record<TerrainSurface, boolean>>;
 }
 
-/** One sharp 1024 px tile of a photo surface. */
-export interface DetailTile {
-  col: number;
-  row: number;
-  canvas: HTMLCanvasElement;
-}
-
-/** The quick base image of a photo surface plus the sharp tiles that arrived so far. */
-export interface SurfaceDetail {
-  base: HTMLCanvasElement;
-  tiles: DetailTile[];
-}
-
-/** Stages of a progressive 3D load: quick first land, sharper textures, finer heights. */
+/** Stages of a progressive 3D load: quick first land, sharper texture, finer heights. */
 export type TerrainStage = 'first' | 'refine' | 'texture';
 export type TerrainProgress = (payload: TerrainPayload, stage: TerrainStage) => void;
 
@@ -205,6 +190,10 @@ export interface MonumentInfo {
 export interface SpotReport {
   lat: number;
   lon: number;
+  /** Name of a chosen place, city or summit (temporary pins only). */
+  name?: string | null;
+  /** Short kind and region line under the name. */
+  detail?: string | null;
   height: number | null;
   heightStatus: 'loading' | 'ready' | 'none' | 'error';
   placeName: string | null;

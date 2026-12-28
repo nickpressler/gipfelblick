@@ -1,17 +1,21 @@
 import type { HeightGridData } from '../types';
 import { paletteAtT } from './palette';
 
-// The 3D land covers a wide area, so textures stay light: 1280 px on phones and 1536 px on
-// larger screens. That loads faster and uses less memory; the near land still reads clearly.
+// The 3D land is one mesh with one texture per surface. A quick 512 px image fills the
+// whole land at once, then one sharp 2048 px image (1536 px on phones) replaces it in the
+// same texture slot. There are no extra tile meshes and no tile seams.
 const COMPACT_SCREEN = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
-export const TEXTURE_SIZE = COMPACT_SCREEN ? 1280 : 1536;
+export const TEXTURE_SIZE = COMPACT_SCREEN ? 1536 : 2048;
+/** Quick whole-area image, shown at once while the sharp image and full heights load. */
+export const QUICK_TEXTURE_PX = 512;
 export const COMPACT_TEXTURES = COMPACT_SCREEN;
+type SourceImage = ImageBitmap | HTMLCanvasElement;
 const PAPER = '#e4ddcf';
 const PAPER_HATCH = 'rgba(19, 37, 31, 0.06)';
 const PAPER_HATCH_FINE = 'rgba(19, 37, 31, 0.035)';
 const CONTOUR_INK: [number, number, number] = [18, 26, 42];
 
-// Height colours stretch the same ramp across the heights in view, in 2D and 3D alike.
+// Height colours stretch the same natural ramp across the heights in view, in 2D and 3D alike.
 const LOCAL_LUT_SIZE = 2048;
 const LOCAL_LUT = (() => {
   const lut = new Uint8Array(LOCAL_LUT_SIZE * 3);
@@ -38,7 +42,7 @@ function makePaperCanvas(size: number): HTMLCanvasElement {
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, size, size);
 
-  // Keep the hatch the same visual size at 1536 and 2048 px.
+  // Keep the hatch the same visual size at every texture size.
   const scale = size / 1024;
   ctx.lineWidth = 1.2 * scale;
   ctx.strokeStyle = PAPER_HATCH;
@@ -144,7 +148,7 @@ function buildFields(
 
 /** Draw an official image and replace everything outside Bavaria with warm paper. */
 function makeMaskedImageCanvas(
-  image: ImageBitmap,
+  image: SourceImage,
   valid: Uint8Array,
   paperData: Uint8ClampedArray,
   size: number,
@@ -171,6 +175,15 @@ function makeMaskedImageCanvas(
     data[o + 3] = 255;
   }
   ctx.putImageData(out, 0, 0);
+  return canvas;
+}
+
+function dataToCanvas(data: Uint8ClampedArray, size: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.putImageData(new ImageData(new Uint8ClampedArray(data), size, size), 0, 0);
   return canvas;
 }
 
@@ -289,11 +302,13 @@ function drawContourLabels(
 }
 
 /** Read the official hillshade and turn it into a 0–1 light field (1 = no shading, e.g. outside Bavaria). */
-function buildShadeField(relief: ImageBitmap, valid: Uint8Array, size: number): Float32Array {
+function buildShadeField(relief: SourceImage, valid: Uint8Array, size: number): Float32Array {
   const bc = document.createElement('canvas');
   bc.width = size;
   bc.height = size;
   const bctx = bc.getContext('2d', { willReadFrequently: true })!;
+  bctx.imageSmoothingEnabled = true;
+  bctx.imageSmoothingQuality = 'high';
   bctx.drawImage(relief, 0, 0, size, size);
   const rel = bctx.getImageData(0, 0, size, size).data;
   const field = new Float32Array(size * size);
@@ -327,7 +342,7 @@ interface Prepared3D {
 }
 
 // The resampled height field belongs to one terrain payload; keep it while that payload lives
-// so a second surface (for example LiDAR after aerial) does not resample 2048 × 2048 pixels again.
+// so another surface (for example LiDAR after aerial) does not resample 2048 × 2048 pixels again.
 const preparedCache = new WeakMap<HeightGridData, Prepared3D>();
 
 function prepare(heights: HeightGridData): Prepared3D {
@@ -340,7 +355,7 @@ function prepare(heights: HeightGridData): Prepared3D {
   return prep;
 }
 
-/** Fill an ImageData with the same ramp as the 2D overlay, stretched across the heights in view. */
+/** Fill an ImageData with the same natural ramp as the 2D overlay, stretched across the heights in view. */
 function fillRamp(prep: Prepared3D, heights: HeightGridData): Uint8ClampedArray {
   const { size, heightField, valid, paperData } = prep;
   const data = new Uint8ClampedArray(size * size * 4);
@@ -366,16 +381,19 @@ function fillRamp(prep: Prepared3D, heights: HeightGridData): Uint8ClampedArray 
   return data;
 }
 
-/** 3D: the bare official hillshade (LiDAR relief surface), masked to Bavaria. */
-export function buildLidarTexture(heights: HeightGridData, relief: ImageBitmap): HTMLCanvasElement {
+/** 3D: LiDAR relief with natural height colours and the official hillshade, without contour lines. */
+export function buildLidarTexture(heights: HeightGridData, relief: SourceImage): HTMLCanvasElement {
   const prep = prepare(heights);
-  return makeMaskedImageCanvas(relief, prep.valid, prep.paperData, prep.size);
+  const base = fillRamp(prep, heights);
+  const shade = buildShadeField(relief, prep.valid, prep.size);
+  applyShading(base, shade, 0.36, 1.04);
+  return dataToCanvas(base, prep.size);
 }
 
-/** 3D: height colours with soft hillshade and contour lines. Same colours as the 2D map. */
+/** 3D: height colours with soft hillshade and contour lines. Same natural colours as the 2D map. */
 export function buildHeightsTexture(
   heights: HeightGridData,
-  relief: ImageBitmap | null,
+  relief: SourceImage | null,
 ): HTMLCanvasElement {
   const prep = prepare(heights);
   const base = fillRamp(prep, heights);
@@ -387,151 +405,13 @@ export function buildHeightsTexture(
 }
 
 /** 3D: official DOP20 aerial photo, masked to Bavaria. */
-export function buildAerialTexture(heights: HeightGridData, dop: ImageBitmap): HTMLCanvasElement {
+export function buildAerialTexture(heights: HeightGridData, dop: SourceImage): HTMLCanvasElement {
   const prep = prepare(heights);
   return makeMaskedImageCanvas(dop, prep.valid, prep.paperData, prep.size);
 }
 
 /** 3D: official historical survey map, masked to Bavaria. */
-export function buildHistoricTexture(heights: HeightGridData, historic: ImageBitmap): HTMLCanvasElement {
+export function buildHistoricTexture(heights: HeightGridData, historic: SourceImage): HTMLCanvasElement {
   const prep = prepare(heights);
   return makeMaskedImageCanvas(historic, prep.valid, prep.paperData, prep.size, true);
-}
-
-// ——— High-resolution 3D surface tiles ———
-// Online 3D land uses 1024 px tiles: 4 × 4 on larger screens (4096 px across, about 2 m per
-// pixel across 8 km) and 3 × 3 on phones (3072 px across). Every tile is its own small texture,
-// so a sharp centre tile shows at once instead of re-uploading one huge image. The quick 512 px
-// base image fills the whole land first. A download keeps its own smaller stored images.
-export const DETAIL_TILE_PX = 1024;
-export const DETAIL_TILES = COMPACT_TEXTURES ? 3 : 4;
-const DETAIL_PAPER: [number, number, number] = [228, 221, 207];
-
-function detailRegionNeedsMask(
-  heights: HeightGridData,
-  col: number,
-  row: number,
-  tiles: number,
-): boolean {
-  const n = heights.n;
-  const last = n - 1;
-  const u0 = (col / tiles) * last;
-  const u1 = ((col + 1) / tiles) * last;
-  const v0 = (row / tiles) * last;
-  const v1 = ((row + 1) / tiles) * last;
-  const c0 = Math.max(0, Math.floor(u0) - 1);
-  const c1 = Math.min(last, Math.ceil(u1) + 1);
-  const r0 = Math.max(0, Math.floor(v0) - 1);
-  const r1 = Math.min(last, Math.ceil(v1) + 1);
-  for (let r = r0; r <= r1; r++) {
-    const base = r * n;
-    for (let c = c0; c <= c1; c++) {
-      if (!heights.validMask[base + c]) return true;
-    }
-  }
-  return false;
-}
-
-/** Replace everything outside Bavaria in one 1024 px tile with warm paper (and white gaps). */
-function maskDetailRegion(
-  ctx: CanvasRenderingContext2D,
-  heights: HeightGridData,
-  size: number,
-  col: number,
-  row: number,
-  tiles: number,
-  blankWhite: boolean,
-): void {
-  const img = ctx.getImageData(0, 0, size, size);
-  const d = img.data;
-  const n = heights.n;
-  const last = n - 1;
-  const mask = heights.validMask;
-  const denom = size - 1;
-  const c0 = new Int32Array(size);
-  const fxArr = new Float32Array(size);
-  for (let lx = 0; lx < size; lx++) {
-    const u = ((col + lx / denom) / tiles) * last;
-    const i0 = Math.min(last - 1, Math.floor(u));
-    c0[lx] = i0;
-    fxArr[lx] = u - i0;
-  }
-  for (let ly = 0; ly < size; ly++) {
-    const v = ((row + ly / denom) / tiles) * last;
-    const r0 = Math.min(last - 1, Math.floor(v));
-    const fy = v - r0;
-    const top = r0 * n;
-    const bot = (r0 + 1) * n;
-    let o = ly * size * 4;
-    for (let lx = 0; lx < size; lx++, o += 4) {
-      const cc = c0[lx];
-      const fx = fxArr[lx];
-      const m =
-        mask[top + cc] * (1 - fx) * (1 - fy) +
-        mask[top + cc + 1] * fx * (1 - fy) +
-        mask[bot + cc] * (1 - fx) * fy +
-        mask[bot + cc + 1] * fx * fy;
-      const whiteGap = blankWhite && d[o] >= 245 && d[o + 1] >= 245 && d[o + 2] >= 245;
-      if (m >= 0.5 && !whiteGap) continue;
-      d[o] = DETAIL_PAPER[0];
-      d[o + 1] = DETAIL_PAPER[1];
-      d[o + 2] = DETAIL_PAPER[2];
-      d[o + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-function drawMaskedTile(
-  heights: HeightGridData,
-  bitmap: ImageBitmap,
-  col: number,
-  row: number,
-  tiles: number,
-  blankWhite: boolean,
-  smooth: boolean,
-): HTMLCanvasElement {
-  const size = DETAIL_TILE_PX;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  ctx.imageSmoothingEnabled = smooth;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, size, size);
-  if (detailRegionNeedsMask(heights, col, row, tiles)) {
-    maskDetailRegion(ctx, heights, size, col, row, tiles, blankWhite);
-  }
-  return canvas;
-}
-
-/** Quick 512 px image of the whole area, shown at once while the sharp tiles load. */
-export function buildBaseCanvas(
-  heights: HeightGridData,
-  bitmap: ImageBitmap | null,
-  blankWhite = false,
-): HTMLCanvasElement {
-  if (bitmap) return drawMaskedTile(heights, bitmap, 0, 0, 1, blankWhite, true);
-  const size = DETAIL_TILE_PX;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return canvas;
-  ctx.fillStyle = PAPER;
-  ctx.fillRect(0, 0, size, size);
-  if (detailRegionNeedsMask(heights, 0, 0, 1)) maskDetailRegion(ctx, heights, size, 0, 0, 1, blankWhite);
-  return canvas;
-}
-
-/** One sharp 1024 px official tile, masked to Bavaria. Row 0 is north, column 0 is west. */
-export function buildTileCanvas(
-  heights: HeightGridData,
-  bitmap: ImageBitmap,
-  col: number,
-  row: number,
-  blankWhite = false,
-): HTMLCanvasElement {
-  return drawMaskedTile(heights, bitmap, col, row, DETAIL_TILES, blankWhite, false);
 }

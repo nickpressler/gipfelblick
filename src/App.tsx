@@ -309,7 +309,18 @@ export function App() {
   const [spin, setSpin] = useState(!prefersReducedMotion);
   const [probe, setProbe] = useState<ProbeInfo | null>(null);
   const [crosshair, setCrosshair] = useState(initial.crosshair);
-  const [spotPin, setSpotPin] = useState<{ lat: number; lon: number; zoom: number; token: number } | null>(null);
+  const [spotPin, setSpotPin] = useState<{
+    lat: number;
+    lon: number;
+    zoom: number;
+    token: number;
+    /** Name of the search result or landmark that owns this temporary pin. */
+    name?: string | null;
+    /** Short kind label for a named pin ("Summit", "Town" and so on). */
+    detail?: string | null;
+  } | null>(null);
+  const spotPinRef = useRef(spotPin);
+  spotPinRef.current = spotPin;
   const [center3dRaw, setCenter3dRaw] = useState<{ lat: number; lon: number; height: number } | null>(null);
   const spotSeq = useRef(0);
   const [resetSignal, setResetSignal] = useState(0);
@@ -513,7 +524,7 @@ export function App() {
           showToast(
             requestedPlace.source === 'geolocation'
               ? 'You appear to be outside Bavaria. Gipfelblick only uses official Bavarian data.'
-              : 'That spot is outside Bavaria, so there is no official 3D terrain. Move the pin inside Bavaria.',
+              : 'That spot is outside Bavaria, so there is no official 3D terrain. Move the view inside Bavaria.',
             'info',
           );
           setStatus('ready');
@@ -609,11 +620,6 @@ export function App() {
     setProbe(null);
   }, [currentKey]);
 
-  // A temporary spot pin belongs to the view it was dropped on; a new place clears it.
-  useEffect(() => {
-    setSpotPin(null);
-  }, [place.id, place.lat, place.lon]);
-
   // The centre target needs a steady view, so stop the automatic spin while it is on.
   useEffect(() => {
     if (view3d && crosshair && spin) setSpin(false);
@@ -681,7 +687,6 @@ export function App() {
   const handleSelectPlace = useCallback(
     (next: Place) => {
       setProbe(null);
-      setSpotPin(null);
       const source = next.source ?? (PLACES_BY_ID[next.id] ? 'curated' : 'search');
       const resolved = { ...next, source };
       setPlace((current) => {
@@ -698,6 +703,21 @@ export function App() {
       });
       setLibraryOpen(false);
       flyToPlace(resolved);
+      // A search result or library place becomes a named temporary pin with its spot card.
+      spotSeq.current += 1;
+      setSpotPin({
+        lat: resolved.lat,
+        lon: resolved.lon,
+        zoom: resolved.source === 'summit' ? 14.2 : 13.5,
+        token: spotSeq.current,
+        name: resolved.name,
+        detail:
+          resolved.source === 'summit'
+            ? 'Summit'
+            : resolved.category === 'town'
+              ? 'Town'
+              : null,
+      });
     },
     [flyToPlace],
   );
@@ -706,9 +726,17 @@ export function App() {
     (summit: Summit) => {
       const next = summitToPlace(summit);
       setProbe(null);
-      setSpotPin(null);
       setPlace(next);
       flyToPlace(next, 14.4);
+      spotSeq.current += 1;
+      setSpotPin({
+        lat: next.lat,
+        lon: next.lon,
+        zoom: 14.4,
+        token: spotSeq.current,
+        name: next.name,
+        detail: 'Summit',
+      });
     },
     [flyToPlace],
   );
@@ -726,10 +754,18 @@ export function App() {
         source: 'map',
       };
       setProbe(null);
-      setSpotPin(null);
       setPlace(next);
       const zoom = city.tier <= 2 ? 11.8 : city.tier === 3 ? 12.4 : 12.8;
       flyToPlace(next, zoom);
+      spotSeq.current += 1;
+      setSpotPin({
+        lat: next.lat,
+        lon: next.lon,
+        zoom,
+        token: spotSeq.current,
+        name: next.name,
+        detail: 'Town',
+      });
     },
     [flyToPlace],
   );
@@ -746,8 +782,12 @@ export function App() {
       source: 'map',
     };
     setProbe(null);
-    setSpotPin(null);
     setPlace(base);
+    flyToPlace(base, 13.5);
+    // A locator-map tap drops a temporary pin; its name follows the nearest place.
+    spotSeq.current += 1;
+    const token = spotSeq.current;
+    setSpotPin({ lat, lon, zoom: 13.5, token, name: 'Dropped pin', detail: null });
 
     reverseAbortRef.current?.abort();
     const controller = new AbortController();
@@ -755,30 +795,45 @@ export function App() {
     reverseGeocode(lat, lon, controller.signal)
       .then((info) => {
         if (!info || controller.signal.aborted) return;
+        const name = `Near ${info.placeName}`;
         setPlace((prev) =>
           prev.source === 'map' && prev.lat === lat && prev.lon === lon
             ? {
                 ...prev,
-                name: `Near ${info.placeName}`,
+                name,
                 region: info.county || 'Bavaria',
                 description: `A spot you picked near ${info.placeName}. Zoom in closer and change the surface to look around.`,
               }
             : prev,
         );
+        setSpotPin((prev) => (prev && prev.token === token ? { ...prev, name } : prev));
       })
       .catch(() => {
         // Keep the friendly "Dropped pin" name if reverse search is unavailable.
       });
-  }, []);
+  }, [flyToPlace]);
 
-  /** A map click drops a temporary spot pin and opens its info card. */
+  /** A map click, long-press or right-click drops a temporary pin and opens its info card. */
   const handleSpotClick = useCallback((lat: number, lon: number, zoom: number) => {
     spotSeq.current += 1;
-    setSpotPin({ lat, lon, zoom, token: spotSeq.current });
+    setSpotPin({ lat, lon, zoom, token: spotSeq.current, name: null, detail: null });
   }, []);
 
   const handleSpotClose = useCallback(() => {
     setSpotPin(null);
+  }, []);
+
+  /**
+   * The 3D probe moved. A named temporary pin (search result, summit, town) stays while the
+   * probe is on the same spot; a click or hold on other ground replaces it with a plain pin.
+   */
+  const handleProbe = useCallback((next: ProbeInfo | null) => {
+    setProbe(next);
+    const pin = spotPinRef.current;
+    if (!pin) return;
+    if (!next || Math.abs(next.lat - pin.lat) > 5e-4 || Math.abs(next.lon - pin.lon) > 5e-4) {
+      setSpotPin(null);
+    }
   }, []);
 
   const handleCrosshairChange = useCallback((next: boolean) => {
@@ -822,6 +877,15 @@ export function App() {
         setProbe(null);
         setPlace(base);
         flyToPlace(base, 13.5);
+        spotSeq.current += 1;
+        setSpotPin({
+          lat,
+          lon,
+          zoom: 13.5,
+          token: spotSeq.current,
+          name: 'Your location',
+          detail: null,
+        });
 
         reverseAbortRef.current?.abort();
         const controller = new AbortController();
@@ -869,52 +933,6 @@ export function App() {
   const handleMonumentsChange = useCallback((next: boolean) => {
     setMonuments(next);
   }, []);
-
-  /** A press and hold in 3D moved the orbit point: move the rendered area to that spot too. */
-  const handle3dRecenter = useCallback(
-    (info: { lat: number; lon: number; height: number }) => {
-      if (!isInBavariaBBox(info.lat, info.lon)) return;
-      const cur = placeRef.current;
-      const dLat = (info.lat - cur.lat) * 111320;
-      const dLon = (info.lon - cur.lon) * 111320 * Math.cos((cur.lat * Math.PI) / 180);
-      // A hold on the middle of the view changes nothing.
-      if (Math.hypot(dLat, dLon) < 20) return;
-      const base: Place = {
-        id: `pin-${info.lat.toFixed(5)}-${info.lon.toFixed(5)}`,
-        name: 'Dropped pin',
-        lat: info.lat,
-        lon: info.lon,
-        category: 'pin',
-        region: 'Bavaria',
-        description: 'A spot you marked in 3D by holding the ground. The rendered land is now centred on this spot.',
-        knownHeight: Math.round(info.height),
-        source: 'map',
-      };
-      setPlace(base);
-
-      reverseAbortRef.current?.abort();
-      const controller = new AbortController();
-      reverseAbortRef.current = controller;
-      reverseGeocode(info.lat, info.lon, controller.signal)
-        .then((info2) => {
-          if (!info2 || controller.signal.aborted) return;
-          setPlace((prev) =>
-            prev.source === 'map' && prev.lat === info.lat && prev.lon === info.lon
-              ? {
-                  ...prev,
-                  name: `Near ${info2.placeName}`,
-                  region: info2.county || 'Bavaria',
-                  description: `A spot you marked in 3D near ${info2.placeName}. The rendered land is now centred on this spot.`,
-                }
-              : prev,
-          );
-        })
-        .catch(() => {
-          // Keep the friendly "Dropped pin" name if reverse search is unavailable.
-        });
-    },
-    [],
-  );
 
   const closeMeasure = useCallback(() => {
     setMeasureOpen(false);
@@ -973,7 +991,6 @@ export function App() {
 
   const handleViewChange = useCallback(
     (next: ViewKind) => {
-      setSpotPin(null);
       setCenter3dRaw(null);
       if (next === '3d') {
         closeMeasure();
@@ -991,6 +1008,7 @@ export function App() {
             const lat = viewport.lat;
             const lon = viewport.lon;
             setProbe(null);
+            setSpotPin(null);
             setPlace({
               id: `pin-${lat.toFixed(5)}-${lon.toFixed(5)}`,
               name: 'Dropped pin',
@@ -1469,12 +1487,14 @@ export function App() {
 
   const handleResetView = useCallback(() => {
     setSpin(false);
-    setProbe(null);
     setResetSignal((value) => value + 1);
   }, []);
 
   const handleOutsidePick = useCallback(() => {
-    showToast('That spot is outside Bavaria, so there is no official height. Try the colored land.', 'info');
+    showToast(
+      'That spot is outside Bavaria, so there is no official height. Move the view inside Bavaria and try the coloured land.',
+      'info',
+    );
   }, [showToast]);
 
   const handleRetry = useCallback(() => {
@@ -1527,10 +1547,25 @@ export function App() {
   // Data for the temporary spot: a 2D map click or a 3D ground click.
   const clickedTarget: SpotTarget | null = view3d
     ? probe
-      ? { lat: probe.lat, lon: probe.lon, zoom: 11.5, seedHeight: probe.height, token: 'probe-3d' }
+      ? {
+          lat: probe.lat,
+          lon: probe.lon,
+          zoom: 11.5,
+          seedHeight: probe.height,
+          token: 'probe-3d',
+          name: spotPin?.name ?? null,
+          detail: spotPin?.detail ?? null,
+        }
       : null
     : spotPin
-      ? { lat: spotPin.lat, lon: spotPin.lon, zoom: spotPin.zoom, token: spotPin.token }
+      ? {
+          lat: spotPin.lat,
+          lon: spotPin.lon,
+          zoom: spotPin.zoom,
+          token: spotPin.token,
+          name: spotPin.name,
+          detail: spotPin.detail,
+        }
       : null;
   const clickedReport = useSpotReport(clickedTarget, monuments);
 
@@ -1612,6 +1647,11 @@ export function App() {
         onMonuments={handleMonumentsChange}
         crosshair={crosshair}
         spotReport={clickedReport}
+        externalSpot={
+          view3d && fresh && terrain && spotPin
+            ? { lat: spotPin.lat, lon: spotPin.lon, token: spotPin.token }
+            : null
+        }
         centreReport={centreReport}
         onCrosshair={handleCrosshairChange}
         onSpotClose={handleSpotClose}
@@ -1620,11 +1660,11 @@ export function App() {
         onExag={handleExagChange}
         onSpin={setSpin}
         onResetView={handleResetView}
-        onProbe={setProbe}
+        onProbe={handleProbe}
         onOutsidePick={handleOutsidePick}
         onUserInteract={handleUserInteract}
         onToggleSpin={handleToggleSpin}
-        onRequestClearProbe={() => setProbe(null)}
+        onRequestClearProbe={() => handleProbe(null)}
         onOpenSettings={openSettings}
         onOpenHelp={openHelp}
         onOpenData={openData}
@@ -1634,7 +1674,6 @@ export function App() {
         onMapPick={handleSpotClick}
         onSummitPick={handleSummitPick}
         onCityPick={handleCityPick}
-        on3dRecenter={handle3dRecenter}
         onCompareOpen={openCompare}
         onCompareChange={handleCompareChange}
         onCompareClose={handleCompareClose}

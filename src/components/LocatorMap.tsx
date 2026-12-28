@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Map as MapLibreMap, Marker, NavigationControl } from 'maplibre-gl';
+import { Map as MapLibreMap, NavigationControl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { RotateCcw } from 'lucide-react';
-import type { Place } from '../types';
 
 const TILE_URLS = [1, 2, 3, 4].map(
   (n) => `https://wmtsod${n}.bayernwolke.de/wmts/by_webkarte_grau/smerc/{z}/{x}/{y}`,
@@ -18,19 +17,17 @@ const MAX_BOUNDS: [[number, number], [number, number]] = [
 ];
 
 interface LocatorMapProps {
-  place: Place;
   variant: 'mini' | 'mobile';
   onPick(lat: number, lon: number): void;
 }
 
 /**
  * Official Bavaria overview map (WMTS "Webkarte Grau").
- * Used to pick a spot anywhere in the state; the pin follows the selected place.
+ * Used to pick a spot anywhere in the state. Tapping the map drops a temporary pin there.
  */
-export function LocatorMap({ place, variant, onPick }: LocatorMapProps) {
+export function LocatorMap({ variant, onPick }: LocatorMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const markerRef = useRef<Marker | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
   const [failed, setFailed] = useState(false);
@@ -99,20 +96,6 @@ export function LocatorMap({ place, variant, onPick }: LocatorMapProps) {
       onPickRef.current(e.lngLat.lat, e.lngLat.lng);
     });
 
-    const pinEl = document.createElement('div');
-    pinEl.className = 'gb-map-pin';
-    pinEl.setAttribute('aria-hidden', 'true');
-    const pulse = document.createElement('span');
-    pulse.className = 'gb-map-pin__pulse';
-    const dot = document.createElement('span');
-    dot.className = 'gb-map-pin__dot';
-    pinEl.append(pulse, dot);
-
-    const marker = new Marker({ element: pinEl, anchor: 'center' })
-      .setLngLat([place.lon, place.lat])
-      .addTo(map);
-    markerRef.current = marker;
-
     const observer = new ResizeObserver(() => {
       map.resize();
     });
@@ -120,17 +103,12 @@ export function LocatorMap({ place, variant, onPick }: LocatorMapProps) {
 
     return () => {
       observer.disconnect();
-      markerRef.current = null;
       mapRef.current = null;
       map.remove();
     };
-    // Mount once; place and callback updates are handled by the effects below.
+    // Mount once; the pick callback stays current through a ref.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    markerRef.current?.setLngLat([place.lon, place.lat]);
-  }, [place.lat, place.lon]);
 
   const resetBounds = () => {
     mapRef.current?.fitBounds(BAVARIA_BOUNDS, { padding: 22, duration: 550 });
@@ -142,7 +120,7 @@ export function LocatorMap({ place, variant, onPick }: LocatorMapProps) {
         ref={containerRef}
         className="locator-map__canvas"
         role="application"
-        aria-label={`Map of Bavaria with a pin at ${place.name}. Tap the map to choose a spot.`}
+        aria-label="Map of Bavaria. Tap the map to choose a spot."
       />
       {failed ? (
         <div className="locator-map__fallback">

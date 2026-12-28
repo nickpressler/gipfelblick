@@ -52,9 +52,9 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>DOP20 digital orthophoto</h3>
               <p>
                 Official aerial imagery of Bavaria from the public DOP20 web map service. Shown on
-                the 2D map as 512-pixel map tiles and draped over the 3D land at high resolution:
-                sharp 1024-pixel tiles, 4096 pixels across the view on tablets and desktops and
-                3072 on phones, near the middle first.
+                the 2D map as 512-pixel map tiles and draped over the 3D land as one sharp image:
+                2048 pixels across the view on desktops and tablets and 1536 on phones, with a
+                quick 512-pixel image shown first.
               </p>
             </div>
           </section>
@@ -65,11 +65,15 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>Geländerelief (DGM hillshade)</h3>
               <p>
                 Official high-resolution oblique hillshade derived from the LiDAR terrain model.{' '}
-                <strong>LiDAR relief</strong> shows this hillshade as it is, in grey, so slopes,
-                earthworks and summits read at a glance. When <strong>Height colours</strong> is on,
-                the hillshade lies under the colours for depth. On the 2D map,{' '}
-                <strong>Height colours</strong> lays a coloured relief with contour lines over the
-                hillshade, and the switch turns it off to show the bare relief.
+                On the 2D map, <strong>LiDAR relief</strong> shows this hillshade as it is, in grey,
+                so slopes, earthworks and summits read at a glance. On the 3D land, the official
+                relief is tinted with natural height colours (green valleys to rock summits) over
+                the hillshade, so the land reads clearly at any angle. When{' '}
+                <strong>Height colours</strong> is on, the hillshade lies under the colours for
+                depth. On the 2D map, <strong>Height colours</strong> lays a coloured relief with
+                contour lines over the hillshade, and the switch turns it off to show the bare
+                relief. The natural ramp runs from green valleys through meadow, olive and warm
+                earth to brown and grey rock, and is the same on the 2D map and in 3D.
               </p>
             </div>
           </section>

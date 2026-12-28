@@ -1,24 +1,22 @@
 type Stop = { t: number; rgb: [number, number, number] };
 
 /**
- * One colour ramp for every mode: deep fjord blue in the lowest ground, rising through
- * sea blue, teal, jade, sunlit lime and yellow to amber, vermilion, rose and violet,
- * with pale snow on the highest summits. The stops are smooth and well separated so small
- * height changes stay readable over LiDAR hillshade, and the same height always gets the
- * same colour in Explore, Relic hunting and Hiking, on the 2D map and in 3D alike.
+ * Natural height colours for every mode: green valley ground, rising through meadow,
+ * olive and warm earth to brown rock and pale limestone on the highest summits. The stops
+ * are smooth so small height changes stay readable over LiDAR hillshade, and the same
+ * height always gets the same colour on the 2D map and in 3D.
  */
 const STOPS: Stop[] = [
-  { t: 0.0, rgb: [22, 64, 102] }, // deep fjord blue
-  { t: 0.11, rgb: [26, 112, 154] }, // sea blue
-  { t: 0.22, rgb: [46, 158, 154] }, // lagoon teal
-  { t: 0.33, rgb: [110, 194, 120] }, // jade green
-  { t: 0.43, rgb: [190, 216, 96] }, // sunlit lime
-  { t: 0.53, rgb: [248, 216, 84] }, // sun yellow
-  { t: 0.63, rgb: [250, 168, 74] }, // amber
-  { t: 0.73, rgb: [236, 114, 82] }, // vermilion
-  { t: 0.82, rgb: [200, 76, 114] }, // rose
-  { t: 0.9, rgb: [154, 74, 158] }, // violet
-  { t: 1.0, rgb: [248, 238, 252] }, // pale snow
+  { t: 0.0, rgb: [58, 110, 82] }, // valley green
+  { t: 0.12, rgb: [86, 136, 96] }, // forest green
+  { t: 0.26, rgb: [128, 160, 104] }, // meadow green
+  { t: 0.4, rgb: [170, 176, 112] }, // olive grass
+  { t: 0.54, rgb: [200, 176, 118] }, // warm earth
+  { t: 0.68, rgb: [186, 148, 110] }, // clay and brown slope
+  { t: 0.8, rgb: [158, 140, 124] }, // rocky brown
+  { t: 0.9, rgb: [154, 150, 145] }, // grey rock
+  { t: 0.96, rgb: [190, 187, 181] }, // pale rock
+  { t: 1.0, rgb: [238, 235, 229] }, // limestone summit
 ];
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
