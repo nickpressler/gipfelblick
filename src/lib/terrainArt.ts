@@ -1,12 +1,12 @@
 import type { HeightGridData } from '../types';
 import { paletteAtT } from './palette';
 
-// The 3D land is one mesh with one texture per surface. A quick 512 px image fills the
-// whole land at once, then one sharp 2048 px image (1536 px on phones) replaces it in the
-// same texture slot. There are no extra tile meshes and no tile seams.
+// The 3D land has a quick 512 px whole-area image that fills the land at once, then sharp
+// 1024 px tiles cover it from the middle outwards (see the tile section at the end of this
+// file). Height colours are built locally at 2048 px (1536 px on phones).
 const COMPACT_SCREEN = typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches;
 export const TEXTURE_SIZE = COMPACT_SCREEN ? 1536 : 2048;
-/** Quick whole-area image, shown at once while the sharp image and full heights load. */
+/** Quick whole-area image, shown at once while the sharp tiles and full heights load. */
 export const QUICK_TEXTURE_PX = 512;
 export const COMPACT_TEXTURES = COMPACT_SCREEN;
 type SourceImage = ImageBitmap | HTMLCanvasElement;
@@ -175,15 +175,6 @@ function makeMaskedImageCanvas(
     data[o + 3] = 255;
   }
   ctx.putImageData(out, 0, 0);
-  return canvas;
-}
-
-function dataToCanvas(data: Uint8ClampedArray, size: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.putImageData(new ImageData(new Uint8ClampedArray(data), size, size), 0, 0);
   return canvas;
 }
 
@@ -381,13 +372,10 @@ function fillRamp(prep: Prepared3D, heights: HeightGridData): Uint8ClampedArray 
   return data;
 }
 
-/** 3D: LiDAR relief with natural height colours and the official hillshade, without contour lines. */
+/** 3D: the bare official hillshade (LiDAR relief surface), masked to Bavaria. */
 export function buildLidarTexture(heights: HeightGridData, relief: SourceImage): HTMLCanvasElement {
   const prep = prepare(heights);
-  const base = fillRamp(prep, heights);
-  const shade = buildShadeField(relief, prep.valid, prep.size);
-  applyShading(base, shade, 0.36, 1.04);
-  return dataToCanvas(base, prep.size);
+  return makeMaskedImageCanvas(relief, prep.valid, prep.paperData, prep.size);
 }
 
 /** 3D: height colours with soft hillshade and contour lines. Same natural colours as the 2D map. */
@@ -414,4 +402,144 @@ export function buildAerialTexture(heights: HeightGridData, dop: SourceImage): H
 export function buildHistoricTexture(heights: HeightGridData, historic: SourceImage): HTMLCanvasElement {
   const prep = prepare(heights);
   return makeMaskedImageCanvas(historic, prep.valid, prep.paperData, prep.size, true);
+}
+
+// ——— High-resolution 3D surface tiles ———
+// Online 3D land uses 1024 px tiles: 3 × 3 on phones (3072 px across), 4 × 4 on smaller
+// screens (4096 px) and 5 × 5 on larger desktops (5120 px, about 1.6 m per pixel across
+// 8 km). Every tile is its own small texture, so sharp tiles near the middle show at once
+// instead of re-uploading one huge image. The quick 512 px base image fills the whole land
+// first. A download keeps its own smaller stored images.
+export const DETAIL_TILE_PX = 1024;
+const VIEW_WIDTH = typeof window !== 'undefined' ? window.innerWidth : 1280;
+export const DETAIL_TILES = COMPACT_TEXTURES ? 3 : VIEW_WIDTH < 1200 ? 4 : 5;
+const DETAIL_PAPER: [number, number, number] = [228, 221, 207];
+
+function detailRegionNeedsMask(
+  heights: HeightGridData,
+  col: number,
+  row: number,
+  tiles: number,
+): boolean {
+  const n = heights.n;
+  const last = n - 1;
+  const u0 = (col / tiles) * last;
+  const u1 = ((col + 1) / tiles) * last;
+  const v0 = (row / tiles) * last;
+  const v1 = ((row + 1) / tiles) * last;
+  const c0 = Math.max(0, Math.floor(u0) - 1);
+  const c1 = Math.min(last, Math.ceil(u1) + 1);
+  const r0 = Math.max(0, Math.floor(v0) - 1);
+  const r1 = Math.min(last, Math.ceil(v1) + 1);
+  for (let r = r0; r <= r1; r++) {
+    const base = r * n;
+    for (let c = c0; c <= c1; c++) {
+      if (!heights.validMask[base + c]) return true;
+    }
+  }
+  return false;
+}
+
+/** Replace everything outside Bavaria in one 1024 px tile with warm paper (and white gaps). */
+function maskDetailRegion(
+  ctx: CanvasRenderingContext2D,
+  heights: HeightGridData,
+  size: number,
+  col: number,
+  row: number,
+  tiles: number,
+  blankWhite: boolean,
+): void {
+  const img = ctx.getImageData(0, 0, size, size);
+  const d = img.data;
+  const n = heights.n;
+  const last = n - 1;
+  const mask = heights.validMask;
+  const denom = size - 1;
+  const c0 = new Int32Array(size);
+  const fxArr = new Float32Array(size);
+  for (let lx = 0; lx < size; lx++) {
+    const u = ((col + lx / denom) / tiles) * last;
+    const i0 = Math.min(last - 1, Math.floor(u));
+    c0[lx] = i0;
+    fxArr[lx] = u - i0;
+  }
+  for (let ly = 0; ly < size; ly++) {
+    const v = ((row + ly / denom) / tiles) * last;
+    const r0 = Math.min(last - 1, Math.floor(v));
+    const fy = v - r0;
+    const top = r0 * n;
+    const bot = (r0 + 1) * n;
+    let o = ly * size * 4;
+    for (let lx = 0; lx < size; lx++, o += 4) {
+      const cc = c0[lx];
+      const fx = fxArr[lx];
+      const m =
+        mask[top + cc] * (1 - fx) * (1 - fy) +
+        mask[top + cc + 1] * fx * (1 - fy) +
+        mask[bot + cc] * (1 - fx) * fy +
+        mask[bot + cc + 1] * fx * fy;
+      const whiteGap = blankWhite && d[o] >= 245 && d[o + 1] >= 245 && d[o + 2] >= 245;
+      if (m >= 0.5 && !whiteGap) continue;
+      d[o] = DETAIL_PAPER[0];
+      d[o + 1] = DETAIL_PAPER[1];
+      d[o + 2] = DETAIL_PAPER[2];
+      d[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawMaskedTile(
+  heights: HeightGridData,
+  bitmap: ImageBitmap,
+  col: number,
+  row: number,
+  tiles: number,
+  blankWhite: boolean,
+  smooth: boolean,
+): HTMLCanvasElement {
+  const size = DETAIL_TILE_PX;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.imageSmoothingEnabled = smooth;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, size, size);
+  if (detailRegionNeedsMask(heights, col, row, tiles)) {
+    maskDetailRegion(ctx, heights, size, col, row, tiles, blankWhite);
+  }
+  return canvas;
+}
+
+/** Quick 512 px image of the whole area, shown at once while the sharp tiles load. */
+export function buildBaseCanvas(
+  heights: HeightGridData,
+  bitmap: ImageBitmap | null,
+  blankWhite = false,
+): HTMLCanvasElement {
+  if (bitmap) return drawMaskedTile(heights, bitmap, 0, 0, 1, blankWhite, true);
+  const size = DETAIL_TILE_PX;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, size, size);
+  if (detailRegionNeedsMask(heights, 0, 0, 1)) maskDetailRegion(ctx, heights, size, 0, 0, 1, blankWhite);
+  return canvas;
+}
+
+/** One sharp 1024 px official tile, masked to Bavaria. Row 0 is north, column 0 is west. */
+export function buildTileCanvas(
+  heights: HeightGridData,
+  bitmap: ImageBitmap,
+  col: number,
+  row: number,
+  blankWhite = false,
+): HTMLCanvasElement {
+  return drawMaskedTile(heights, bitmap, col, row, DETAIL_TILES, blankWhite, false);
 }
