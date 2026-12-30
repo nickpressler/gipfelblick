@@ -52,9 +52,9 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>DOP20 digital orthophoto</h3>
               <p>
                 Official aerial imagery of Bavaria from the public DOP20 web map service. Shown on
-                the 2D map as 512-pixel map tiles and draped over the 3D land as one sharp image:
-                2048 pixels across the view on desktops and tablets and 1536 on phones, with a
-                quick 512-pixel image shown first.
+                the 2D map as 512-pixel map tiles and draped over the 3D land as sharp 1024-pixel
+                tiles: 5 × 5 across the view on larger desktops, 4 × 4 on smaller screens and
+                3 × 3 on phones, with a quick 512-pixel image shown first.
               </p>
             </div>
           </section>
@@ -65,15 +65,16 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
               <h3>Geländerelief (DGM hillshade)</h3>
               <p>
                 Official high-resolution oblique hillshade derived from the LiDAR terrain model.{' '}
-                On the 2D map, <strong>LiDAR relief</strong> shows this hillshade as it is, in grey,
-                so slopes, earthworks and summits read at a glance. On the 3D land, the official
-                relief is tinted with natural height colours (green valleys to rock summits) over
-                the hillshade, so the land reads clearly at any angle. When{' '}
-                <strong>Height colours</strong> is on, the hillshade lies under the colours for
-                depth. On the 2D map, <strong>Height colours</strong> lays a coloured relief with
-                contour lines over the hillshade, and the switch turns it off to show the bare
-                relief. The natural ramp runs from green valleys through meadow, olive and warm
-                earth to brown and grey rock, and is the same on the 2D map and in 3D.
+                On the 2D map and on the 3D land, <strong>LiDAR relief</strong> shows this hillshade
+                as it is, in grey, so slopes, earthworks and summits read at a glance. In 3D it
+                is drawn on sharp 1024-pixel tiles (5 × 5 across the view on larger desktops,
+                4 × 4 on smaller screens and 3 × 3 on phones) over a quick 512-pixel image. When{' '}
+                <strong>Height colours</strong> is on, the hillshade lies under a natural colour
+                ramp (green valleys to rock summits) for depth. On the 2D map,{' '}
+                <strong>Height colours</strong> lays a coloured relief with contour lines over
+                the hillshade, and the switch turns it off to show the bare relief. The natural
+                ramp runs from green valleys through meadow, olive and warm earth to brown and
+                grey rock, and is the same on the 2D map and in 3D.
               </p>
             </div>
           </section>
@@ -188,9 +189,9 @@ export function DataModal({ open, onClose, loadedAt }: DataModalProps) {
           </p>
           <p>
             We change the official data in these ways: pictures and historical maps are compressed as
-            JPEG, shown as map tiles and draped on 3D terrain, the relief image is tinted with height
-            colors, height colours and contour lines are added, areas outside Bavaria are marked as
-            beige paper, and heights can be stretched for visibility.
+            JPEG, shown as map tiles and sharp 3D tiles, the relief image is tinted with height
+            colours and contour lines are added when Height colours is on, areas outside Bavaria are
+            marked as beige paper, and heights can be stretched for visibility.
           </p>
           <p>
             <strong>Bodendenkmäler:</strong> © BLfD, CC BY-ND 4.0. Shown unchanged as an overlay and
