@@ -5,6 +5,7 @@ import type {
   HeightGridData,
   MonumentInfo,
   Place,
+  SurfaceDetail,
   TerrainPayload,
   TerrainProgress,
   TerrainSurface,
@@ -17,12 +18,16 @@ import { lonLatToUtm32 } from './geo';
 import { niceContourInterval } from './palette';
 import {
   COMPACT_TEXTURES,
+  DETAIL_TILE_PX,
+  DETAIL_TILES,
   QUICK_TEXTURE_PX,
   TEXTURE_SIZE,
   buildAerialTexture,
+  buildBaseCanvas,
   buildHeightsTexture,
   buildHistoricTexture,
   buildLidarTexture,
+  buildTileCanvas,
 } from './terrainArt';
 import { getArea, putArea, type AreaRecord } from './areaCache';
 import { areaColorsBlob } from './areaImages';
@@ -54,7 +59,10 @@ const MAX_SPLIT_DEPTH = 4;
 // The full 97 × 97 grid then fills in around it, nearest the middle first. The coarse points
 // are a subset of the full grid, so no spot is asked for twice.
 const COARSE_STEP = 6;
-// The WMS images match TEXTURE_SIZE: 2048 px on larger screens, 1536 px on phones.
+// The quick first image is 512 px; sharp 1024 px tiles follow, eight at a time.
+const DETAIL_WORKERS = 8;
+// Height colours and downloads use one image of this size: 2048 px on larger screens,
+// 1536 px on phones.
 const WMS_SIZE = TEXTURE_SIZE;
 // Each payload holds several large textures, so keep only a small memory cache.
 const MAX_CACHE = COMPACT_TEXTURES ? 1 : 2;
@@ -763,8 +771,8 @@ function imageSpecFor(surface: ImageSurface, area: AreaPreset): { base: string; 
   return { base: WMS_HISTORIC, layer: historicLayerFor(area) };
 }
 
-/** One small, quick 512 px image of the whole area: the 3D land shows it at once. */
-async function fetchQuickBitmap(
+/** One small, quick 512 px image of the whole area: the 3D land shows it while sharp tiles load. */
+async function fetchDetailBase(
   surface: ImageSurface,
   area: AreaPreset,
   bounds: GeoBounds,
@@ -791,64 +799,69 @@ async function fetchReliefBitmap(
   return bitmap;
 }
 
-/** Aerial: four sharp tiles stitched off-screen into one whole-area image. */
-async function fetchAerialSharp(bounds: GeoBounds, signal: AbortSignal | undefined): Promise<ImageBitmap | null> {
-  const size = TEXTURE_SIZE;
-  const tile = Math.round(size / 2);
-  const midE = (bounds.minE + bounds.maxE) / 2;
-  const midN = (bounds.minN + bounds.maxN) / 2;
-  const areas: GeoBounds[] = [
-    { minE: bounds.minE, maxE: midE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
-    { minE: midE, maxE: bounds.maxE, minN: midN, maxN: bounds.maxN, areaMeters: bounds.areaMeters / 2 },
-    { minE: bounds.minE, maxE: midE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
-    { minE: midE, maxE: bounds.maxE, minN: bounds.minN, maxN: midN, areaMeters: bounds.areaMeters / 2 },
-  ];
-  const bitmaps = await Promise.all(
-    areas.map((part) => fetchWmsBitmap(WMS_DOP20, 'by_dop20c', part, signal, tile)),
-  );
-  if (signal?.aborted || bitmaps.some((b) => !b)) {
-    for (const b of bitmaps) b?.close();
-    return null;
+/**
+ * Fetch the sharp tiles of one photo surface (1024 px each). Tiles near the middle of the area
+ * are asked for first; the outer edge and corner tiles come last, so the land you look at gets
+ * sharp first. Returns true when at least one tile was drawn.
+ */
+async function startDetailTiles(opts: {
+  surface: ImageSurface;
+  area: AreaPreset;
+  bounds: GeoBounds;
+  heights: HeightGridData;
+  detail: SurfaceDetail;
+  signal: AbortSignal | undefined;
+  onTile: () => void;
+}): Promise<boolean> {
+  const { surface, area, bounds, heights, detail, signal, onTile } = opts;
+  const spec = imageSpecFor(surface, area);
+  const blankWhite = surface === 'historic';
+  const tiles = DETAIL_TILES;
+  const order: Array<{ col: number; row: number; d: number }> = [];
+  for (let row = 0; row < tiles; row++) {
+    for (let col = 0; col < tiles; col++) {
+      const dx = col + 0.5 - tiles / 2;
+      const dy = row + 0.5 - tiles / 2;
+      order.push({ col, row, d: dx * dx + dy * dy });
+    }
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    for (const b of bitmaps) b?.close();
-    return null;
-  }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmaps[0]!, 0, 0, tile, tile);
-  ctx.drawImage(bitmaps[1]!, tile, 0, tile, tile);
-  ctx.drawImage(bitmaps[2]!, 0, tile, tile, tile);
-  ctx.drawImage(bitmaps[3]!, tile, tile, tile, tile);
-  for (const b of bitmaps) b?.close();
-  try {
-    return await createImageBitmap(canvas);
-  } catch {
-    return null;
-  }
-}
+  order.sort((a, b) => a.d - b.d || a.row - b.row || a.col - b.col);
+  const width = bounds.maxE - bounds.minE;
+  const height = bounds.maxN - bounds.minN;
+  let next = 0;
+  let any = false;
 
-/** One sharp whole-area image at TEXTURE_SIZE, or null when the service did not answer. */
-async function fetchSharpBitmap(
-  surface: TerrainSurface,
-  area: AreaPreset,
-  bounds: GeoBounds,
-  signal: AbortSignal | undefined,
-): Promise<ImageBitmap | null> {
-  if (surface === 'heights' || surface === 'lidar') {
-    return fetchReliefBitmap(bounds, signal, TEXTURE_SIZE);
-  }
-  if (surface === 'aerial') return fetchAerialSharp(bounds, signal);
-  const layer = historicLayerFor(area);
-  let bitmap = await fetchWmsBitmap(WMS_HISTORIC, layer, bounds, signal, TEXTURE_SIZE);
-  if (!bitmap && !signal?.aborted) {
-    bitmap = await fetchWmsBitmap(WMS_HISTORIC, layer, bounds, signal, TEXTURE_SIZE);
-  }
-  return bitmap;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (signal?.aborted) return;
+      const index = next++;
+      if (index >= order.length) return;
+      const { col, row } = order[index];
+      const tileBounds: GeoBounds = {
+        minE: bounds.minE + (width * col) / tiles,
+        maxE: bounds.minE + (width * (col + 1)) / tiles,
+        minN: bounds.minN + (height * (tiles - 1 - row)) / tiles,
+        maxN: bounds.minN + (height * (tiles - row)) / tiles,
+        areaMeters: bounds.areaMeters / tiles,
+      };
+      let bitmap = await fetchWmsBitmap(spec.base, spec.layer, tileBounds, signal, DETAIL_TILE_PX);
+      if (!bitmap && !signal?.aborted) {
+        bitmap = await fetchWmsBitmap(spec.base, spec.layer, tileBounds, signal, DETAIL_TILE_PX);
+      }
+      if (!bitmap) continue;
+      if (signal?.aborted) {
+        bitmap.close();
+        return;
+      }
+      const tileCanvas = buildTileCanvas(heights, bitmap, col, row, blankWhite);
+      bitmap.close();
+      detail.tiles.push({ col, row, canvas: tileCanvas });
+      any = true;
+      onTile();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DETAIL_WORKERS, order.length) }, () => worker()));
+  return any;
 }
 
 /** Build one whole-area 3D texture from the current heights and the best image so far. */
@@ -914,97 +927,143 @@ async function fetchTerrain(
     if (!coarseNotified) resolveCoarse(null);
   });
 
-  const isPhoto = surface === 'aerial' || surface === 'historic';
-  const quickPromise =
-    surface === 'heights' || surface === 'lidar'
-      ? fetchReliefBitmap(bounds, signal, QUICK_TEXTURE_PX)
-      : fetchQuickBitmap(surface, area, bounds, signal);
-  const [coarse, quick] = await Promise.all([coarseReady, quickPromise]);
-  if (signal?.aborted) {
+  if (surface === 'heights') {
+    // Height colours: quick low-res hillshade over the coarse grid first, then the sharp
+    // hillshade at TEXTURE_SIZE, while the full height grid fills in.
+    const [coarse, quick] = await Promise.all([
+      coarseReady,
+      fetchReliefBitmap(bounds, signal, QUICK_TEXTURE_PX),
+    ]);
+    if (signal?.aborted) {
+      quick?.close();
+      throw abortedError();
+    }
+    if (!coarse) {
+      quick?.close();
+      await heightsPromise;
+      throw new DataServiceError('The height service did not send any heights.');
+    }
+
+    const payload: TerrainPayload = {
+      placeKey,
+      cacheKey,
+      area,
+      heights: coarse,
+      textures: {},
+      surfaceFailed: {},
+    };
+    const sharpBox: { current: ImageBitmap | null } = { current: null };
+    const build = () => {
+      payload.textures.heights = buildHeightsTexture(payload.heights, sharpBox.current ?? quick);
+    };
+    build();
+    onProgress?.(payload, 'first');
+
+    const sharpPromise = fetchReliefBitmap(bounds, signal, TEXTURE_SIZE)
+      .then((bitmap) => {
+        if (signal?.aborted) {
+          bitmap?.close();
+          return;
+        }
+        if (!bitmap) return;
+        sharpBox.current = bitmap;
+        build();
+        if (!signal?.aborted) onProgress?.(payload, 'texture');
+      })
+      .catch(() => undefined);
+
+    // Fill in the full height grid; keep the coarse land if it fails.
+    let full: HeightGridData | null = null;
+    try {
+      full = await heightsPromise;
+    } catch (err) {
+      if (signal?.aborted || isAbort(err)) {
+        await sharpPromise;
+        sharpBox.current?.close();
+        quick?.close();
+        throw err;
+      }
+    }
+    if (full && !signal?.aborted) {
+      payload.heights = full;
+      build();
+      onProgress?.(payload, 'refine');
+    }
+    await sharpPromise;
+    if (signal?.aborted) {
+      sharpBox.current?.close();
+      quick?.close();
+      throw abortedError();
+    }
+    sharpBox.current?.close();
     quick?.close();
+    return payload;
+  }
+
+  // A photo surface: quick low-res base first, then sharp tiles from the middle outwards.
+  const basePromise = fetchDetailBase(surface, area, bounds, signal);
+  const [coarse, baseBitmap] = await Promise.all([coarseReady, basePromise]);
+  if (signal?.aborted) {
+    baseBitmap?.close();
     throw abortedError();
   }
   if (!coarse) {
-    quick?.close();
+    baseBitmap?.close();
     await heightsPromise;
     throw new DataServiceError('The height service did not send any heights.');
   }
-
+  const hadBase = !!baseBitmap;
+  const blankWhite = surface === 'historic';
+  const baseCanvas = buildBaseCanvas(coarse, baseBitmap ?? null, blankWhite);
+  baseBitmap?.close();
+  const detail: SurfaceDetail = { base: baseCanvas, tiles: [] };
   const payload: TerrainPayload = {
     placeKey,
     cacheKey,
     area,
     heights: coarse,
     textures: {},
+    details: { [surface]: detail },
     surfaceFailed: {},
   };
+  payload.textures[surface] = baseCanvas;
+  onProgress?.(payload, 'first');
 
-  const sharpBox: { current: ImageBitmap | null } = { current: null };
-  let quickClosed = false;
-  const closeQuick = () => {
-    if (!quickClosed) {
-      quick?.close();
-      quickClosed = true;
-    }
-  };
-  const build = () => {
-    const canvas = buildSurfaceTexture(surface, payload.heights, sharpBox.current ?? quick);
-    if (!canvas) return false;
-    payload.textures[surface] = canvas;
-    return true;
-  };
-  let textureOk = build();
+  const tilesPromise = startDetailTiles({
+    surface,
+    area,
+    bounds,
+    heights: coarse,
+    detail,
+    signal,
+    onTile: () => {
+      if (!signal?.aborted) onProgress?.(payload, 'texture');
+    },
+  });
 
-  // One sharp whole-area image follows in the same texture slot: no tiles, no seams.
-  const sharpPromise = fetchSharpBitmap(surface, area, bounds, signal)
-    .then((bitmap) => {
-      if (signal?.aborted) {
-        bitmap?.close();
-        return;
-      }
-      if (!bitmap) return;
-      sharpBox.current = bitmap;
-      if (build()) {
-        textureOk = true;
-        if (!signal?.aborted) onProgress?.(payload, 'texture');
-      }
-    })
-    .catch(() => undefined);
-
-  // A photo surface with no quick image waits for the sharp one, so the land is never blank.
-  if (!textureOk && isPhoto) {
-    await sharpPromise;
-    if (!textureOk && sharpBox.current) textureOk = build();
-  }
-  if (!textureOk && isPhoto) payload.surfaceFailed = { [surface]: true };
-  if (!signal?.aborted) onProgress?.(payload, 'first');
-
-  // Fill in the full height grid; keep the coarse land if it fails.
-  let full: HeightGridData | null = null;
+  // Fill in the full height grid while the tiles load; keep the coarse land if it fails.
+  let fullHeights: HeightGridData | null = null;
   try {
-    full = await heightsPromise;
+    fullHeights = await heightsPromise;
   } catch (err) {
     if (signal?.aborted || isAbort(err)) {
-      await sharpPromise;
-      sharpBox.current?.close();
-      closeQuick();
+      await tilesPromise.catch(() => false);
       throw err;
     }
   }
-  if (full && !signal?.aborted) {
-    payload.heights = full;
-    textureOk = build() || textureOk;
-    if (!textureOk && isPhoto) payload.surfaceFailed = { [surface]: true };
+  if (fullHeights && !signal?.aborted) {
+    payload.heights = fullHeights;
     onProgress?.(payload, 'refine');
   }
-  await sharpPromise;
-  if (signal?.aborted) {
-    sharpBox.current?.close();
-    closeQuick();
-    throw abortedError();
+  const anyTile = await tilesPromise.catch(() => false);
+  if (signal?.aborted) throw abortedError();
+  if (!hadBase && !anyTile) {
+    // Neither the base nor any sharp tile arrived: let the app fall back to height colours.
+    delete payload.textures[surface];
+    if (payload.details) delete payload.details[surface];
+    payload.surfaceFailed = { [surface]: true };
+    onProgress?.(payload, 'refine');
   }
-  sharpBox.current?.close();
-  closeQuick();
   return payload;
 }
 
@@ -1152,57 +1211,73 @@ export async function ensureSurface(
     }
   }
 
-  // Online: a quick whole-area image first, then one sharp image in the same texture slot.
-  const quick =
-    surface === 'heights' || surface === 'lidar'
-      ? await fetchReliefBitmap(heights.bounds, signal, QUICK_TEXTURE_PX)
-      : await fetchQuickBitmap(surface, terrain.area, heights.bounds, signal);
-  if (signal?.aborted) {
-    quick?.close();
-    return false;
-  }
-  const sharpBox: { current: ImageBitmap | null } = { current: null };
-  let quickClosed = false;
-  const closeQuick = () => {
-    if (!quickClosed) {
+  if (surface === 'heights') {
+    // Height colours: a quick 512 px hillshade builds the texture at once, then the sharp
+    // hillshade at TEXTURE_SIZE replaces it in the same texture slot.
+    const quick = await fetchReliefBitmap(heights.bounds, signal, QUICK_TEXTURE_PX);
+    if (signal?.aborted) {
       quick?.close();
-      quickClosed = true;
+      return false;
     }
-  };
-  const build = () => {
-    const canvas = buildSurfaceTexture(surface, heights, sharpBox.current ?? quick);
-    if (!canvas) return false;
-    terrain.textures[surface] = canvas;
-    return true;
-  };
-  let ok = build();
-  if (ok) onTexture?.();
-  const sharpPromise = fetchSharpBitmap(surface, terrain.area, heights.bounds, signal)
-    .then((bitmap) => {
-      if (signal?.aborted) {
-        bitmap?.close();
-        return;
-      }
-      if (!bitmap) return;
-      sharpBox.current = bitmap;
-      if (build()) {
-        ok = true;
+    const sharpBox: { current: ImageBitmap | null } = { current: null };
+    const build = () => {
+      terrain.textures.heights = buildHeightsTexture(heights, sharpBox.current ?? quick);
+    };
+    build();
+    onTexture?.();
+    const sharpPromise = fetchReliefBitmap(heights.bounds, signal, TEXTURE_SIZE)
+      .then((bitmap) => {
+        if (signal?.aborted) {
+          bitmap?.close();
+          return;
+        }
+        if (!bitmap) return;
+        sharpBox.current = bitmap;
+        build();
         if (!signal?.aborted) onTexture?.();
-      }
-    })
-    .catch(() => undefined);
-  await sharpPromise;
-  if (signal?.aborted) {
+      })
+      .catch(() => undefined);
+    await sharpPromise;
+    if (signal?.aborted) {
+      sharpBox.current?.close();
+      quick?.close();
+      return false;
+    }
     sharpBox.current?.close();
-    closeQuick();
+    quick?.close();
+    return true;
+  }
+
+  // Photo surfaces: a quick 512 px base first, then sharp 1024 px tiles from the middle outwards.
+  const base = await fetchDetailBase(surface, terrain.area, heights.bounds, signal);
+  if (signal?.aborted) {
+    base?.close();
     return false;
   }
-  sharpBox.current?.close();
-  closeQuick();
-  if (!ok) {
-    terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [surface]: true };
+  if (!base) {
+    if (!signal?.aborted) {
+      terrain.surfaceFailed = { ...(terrain.surfaceFailed ?? {}), [surface]: true };
+    }
     return false;
   }
+  const baseCanvas = buildBaseCanvas(heights, base, surface === 'historic');
+  base.close();
+  const detail: SurfaceDetail = { base: baseCanvas, tiles: [] };
+  terrain.details = { ...(terrain.details ?? {}), [surface]: detail };
+  terrain.textures[surface] = baseCanvas;
+  onTexture?.();
+  await startDetailTiles({
+    surface,
+    area: terrain.area,
+    bounds: heights.bounds,
+    heights,
+    detail,
+    signal,
+    onTile: () => {
+      if (!signal?.aborted) onTexture?.();
+    },
+  });
+  if (signal?.aborted) return false;
   return true;
 }
 
