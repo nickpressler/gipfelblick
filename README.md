@@ -17,8 +17,8 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
   layer that puts the natural colour ramp over the hillshade. Zooming never moves the land.
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
   always there. Summit markers from OpenStreetMap appear only in close-up views.
-- **Compare**: pull a divider left or right to compare two map types of the same place side
-  by side (for example LiDAR relief and aerial photo)
+- **Compare**: pull a divider left or right to compare two map types of the same place side by
+  side (for example LiDAR relief and aerial photo)
 - **Height colours**: one natural ramp from green valleys through meadow, warm earth and brown to
   grey rock, with contour lines on the 2D map, as a layer you can turn on or off over any surface
   on the 2D map, and on the 3D land (there the LiDAR hillshade adds depth; turn the colours off
