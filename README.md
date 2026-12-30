@@ -11,13 +11,14 @@ A friendly map and 3D terrain viewer for Bavaria, built on official Bavarian ope
   middle of the 2D map and shows a wide window: 5, 8 or 12 km across. Drag with one finger or
   the left mouse button, or use W, A, S and D, to move the land; pinch or scroll to zoom; twist
   with two fingers, right-drag or use the arrow keys to turn. Double-click or double-tap to zoom
-  to a spot. Click or hold the ground to open a spot card. LiDAR relief is tinted with natural
-  height colours over the official hillshade. The land is drawn as one mesh with one texture per
-  surface, so there are no tile seams. Zooming never moves the land.
+  to a spot. Click or hold the ground to open a spot card. **LiDAR relief** shows the bare
+  official hillshade from the 1 m LiDAR terrain model, sharpened with 1024 px tiles (5120 px
+  across on a larger desktop, about 1.6 m per pixel on 8 km). **Height colours** is a separate
+  layer that puts the natural colour ramp over the hillshade. Zooming never moves the land.
 - **Surfaces**: Aerial photo (DOP20), LiDAR relief and historical maps. One mode: every tool is
   always there. Summit markers from OpenStreetMap appear only in close-up views.
-- **Compare**: pull a divider left or right to compare two map types of the same place side by
-  side (for example LiDAR relief and aerial photo)
+- **Compare**: pull a divider left or right to compare two map types of the same place side
+  by side (for example LiDAR relief and aerial photo)
 - **Height colours**: one natural ramp from green valleys through meadow, warm earth and brown to
   grey rock, with contour lines on the 2D map, as a layer you can turn on or off over any surface
   on the 2D map, and on the 3D land (there the LiDAR hillshade adds depth; turn the colours off
@@ -86,9 +87,10 @@ The static site goes to `dist/`.
     and a quick 512 px image of the surface that is shown (height colours are built locally from
     official relief, with no image request). The land appears on screen as soon as these two
     arrive, with no camera flight or rise animation.
-  - **Sharp texture**: the aerial, LiDAR and historical images follow as one sharp image, 2048 px
-    on desktops and tablets (about 4 m per pixel on 8 km) and 1536 px on phones. The single land
-    mesh swaps to the sharp texture in place, so there are no tile seams or z-fighting. Other
+  - **Sharp tiles**: the aerial, LiDAR and historical images follow as 1024 px official tiles,
+    asked for from the middle outwards: 5 × 5 on larger desktops (5120 px across, about 1.6 m
+    per pixel on 8 km), 4 × 4 on smaller screens and 3 × 3 on phones (3072 px across). Each tile
+    lies on its patch of the land mesh, so the land you look at gets sharp at once. Other
     surfaces are fetched on demand when you switch to them.
   - **Fine heights**: the full 97 × 97 grid fills in with 500-point batches, 10 in flight,
     nearest the middle first. Coarse points are reused, so no spot is asked for twice. The land
@@ -96,7 +98,7 @@ The static site goes to `dist/`.
   Each area covers 5 × 5 km (close), 8 × 8 km (balanced, default) or 12 × 12 km (wide) on the
   same 97 × 97 grid. Clicking, holding, double-clicking and zooming never reload the land.
 - Downloaded areas are stored in IndexedDB (`gb_areas_v1`): the 97 × 97 official height grid,
-  the aerial, LiDAR and historical JPEGs (1536 px, or 1280 px on phones) for the 2D map and 3D
+  the aerial, LiDAR and historical JPEGs (2048 px, or 1536 px on phones) for the 2D map and 3D
   land, and a height colour PNG built from the grid. On the 2D map these images sit under the
   live WMS tiles as a fast preview,
   and they carry the section when offline; the height colours use the stored PNG with no height
