@@ -137,9 +137,9 @@ export function ViewSettings({
         </button>
         <p className="vs-note">
           The same natural colours everywhere, from green valleys to rock summits. On the 2D map
-          they work over any surface; in 3D they use the LiDAR hillshade underneath. In 3D, LiDAR
-          relief itself is also tinted with these colours. While you compare two maps, the colours
-          are off.
+          they work over any surface; in 3D they use the LiDAR hillshade underneath. In 3D the
+          colours cover the land, so switch them off to see the bare LiDAR relief and pick another
+          surface. While you compare two maps, the colours are off.
         </p>
       </section>
 
