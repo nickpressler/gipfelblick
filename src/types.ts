@@ -142,11 +142,26 @@ export interface TerrainPayload {
   area: AreaPreset;
   heights: HeightGridData;
   textures: TerrainTextures;
+  /** Sharp tiles per photo surface, shown from the middle outwards over the quick base image. */
+  details?: Partial<Record<SurfaceStyle, SurfaceDetail>>;
   /** Surfaces whose image service failed for this view, so we do not retry in a loop. */
   surfaceFailed?: Partial<Record<TerrainSurface, boolean>>;
 }
 
-/** Stages of a progressive 3D load: quick first land, sharper texture, finer heights. */
+/** One sharp 1024 px tile of a photo surface. */
+export interface DetailTile {
+  col: number;
+  row: number;
+  canvas: HTMLCanvasElement;
+}
+
+/** The quick base image of a photo surface plus the sharp tiles that arrived so far. */
+export interface SurfaceDetail {
+  base: HTMLCanvasElement;
+  tiles: DetailTile[];
+}
+
+/** Stages of a progressive 3D load: quick first land, sharper tiles or colours, finer heights. */
 export type TerrainStage = 'first' | 'refine' | 'texture';
 export type TerrainProgress = (payload: TerrainPayload, stage: TerrainStage) => void;
 
