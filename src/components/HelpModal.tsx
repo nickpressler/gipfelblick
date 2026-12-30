@@ -166,8 +166,8 @@ export function HelpModal({ open, onClose }: HelpModalProps) {
             <p>
               <strong>Aerial photo</strong> shows official DOP20 pictures.{' '}
               <strong>LiDAR relief</strong> shows the official hillshade of the terrain model in
-              grey on the 2D map; on the 3D land it is tinted with natural height colours over the
-              hillshade. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
+              grey on the 2D map and on the 3D land, where sharp 1024-pixel tiles show slopes,
+              earthworks and summits in close detail. <strong>Historical map</strong> shows old survey maps: Positionsblätter from
               1817–1841 when zoomed out, and the detailed Uraufnahme parcel maps from 1808–1864 when
               zoomed in close. <strong>Height colours</strong> is a layer that can be switched on or
               off over any surface on the 2D map, and on the 3D land. It stretches one natural ramp
